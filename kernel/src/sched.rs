@@ -246,7 +246,7 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
         return 0;
     }
     if mbox != 0 {
-        let t = s.get(cur);
+            let t = s.get(cur);
         t.state = BLOCKED;
         t.ctx = frame as usize as u64;
         let i = (cur - 1) as usize;
@@ -276,6 +276,11 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
 
 pub fn yield_handler(frame: *mut u64) -> u64 {
     let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
+    // Wake raced ahead of the block: the reply is already queued, so the
+    // task must not block — resume it and let recv() re-check the queue.
+    if mbox != 0 && ipc::try_recv(mbox).is_some() {
+        return 0;
+    }
     let mut s = SCHED.lock();
     pick_next(&mut s, frame, mbox)
 }

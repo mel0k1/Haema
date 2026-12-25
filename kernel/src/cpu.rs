@@ -3,6 +3,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::log;
 
+#[repr(C)]
 #[allow(dead_code)]
 pub struct CpuArea {
     pub user_rsp: AtomicU64,
@@ -59,19 +60,21 @@ fn wrmsr(msr: u32, v: u64) {
 }
 
 pub fn set_user_gs() {
-    wrmsr(MSR_GS_BASE, 0);
-    wrmsr(MSR_KERNEL_GS, &CPU as *const CpuArea as u64);
+    // Pin GS to the CPU block in both rings; keep the swapgs MSR at 0 so a
+    // stray swapgs cannot silently flip the base. No parity to maintain.
+    wrmsr(MSR_GS_BASE, &CPU as *const CpuArea as u64);
+    wrmsr(MSR_KERNEL_GS, 0);
 }
 
 pub fn enter_task(kstack_top: u64) {
     CPU.kstack.store(kstack_top, Ordering::Relaxed);
-    set_user_gs();
     unsafe { arch_set_rsp0(kstack_top) };
 }
 
 pub fn init() {
     let base = &CPU as *const CpuArea as u64;
-    wrmsr(MSR_KERNEL_GS, base);
+    wrmsr(MSR_GS_BASE, base);
+    wrmsr(MSR_KERNEL_GS, 0);
     wrmsr(MSR_STAR, (USER_CS << 48) | (KERNEL_CS << 32));
     wrmsr(MSR_LSTAR, haema_syscall_entry as *const () as usize as u64);
     wrmsr(MSR_SFMASK, SFMASK);
@@ -84,7 +87,8 @@ pub fn init() {
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_syscall_entry() -> ! {
     core::arch::naked_asm!(
-        "swapgs",
+        // GS is pinned to the CPU block in both rings, so no swapgs and no
+        // parity to maintain across preemption. enter_task keeps gs:8 fresh.
         "mov qword ptr gs:0, rsp",
         "mov rsp, gs:8",
         "push qword ptr 0x33",
@@ -135,13 +139,8 @@ pub extern "C" fn haema_syscall_entry() -> ! {
         "mov rcx, [rsp+8]",
         "mov r11, [rsp+24]",
         "mov rsp, [rsp+32]",
-        "swapgs",
         "sysretq",
         "1:",
-        "test al, 1",
-        "jz 3f",
-        "swapgs",
-        "3:",
         "and rax, -16",
         "mov rsp, rax",
         "add rsp, 8",
