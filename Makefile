@@ -13,9 +13,9 @@ QEMU ?= qemu-system-x86_64
 all: iso
 
 kernel:
-	@test -f $(KERNEL_A) || (cd kernel && $(CARGO) build --release --target $(TARGET))
+	@(cd kernel && $(CARGO) build --release --target $(TARGET))
 	@mkdir -p $(BUILD)
-	@test -f $(KERNEL_A) || cp kernel/target/$(TARGET)/release/libhaema_kernel.a $(KERNEL_A)
+	@cp kernel/target/$(TARGET)/release/libhaema_kernel.a $(KERNEL_A)
 
 boot: kernel
 	@cp $(KERNEL_A) boot/libhaema_kernel.a
