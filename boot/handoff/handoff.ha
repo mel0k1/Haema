@@ -1,0 +1,18 @@
+export type info = struct {
+	hhdm_offset: u64,
+	kernel_phys: u64,
+	kernel_virt: u64,
+	fb_addr: uintptr,
+	fb_width: u64,
+	fb_height: u64,
+	fb_pitch: u64,
+	fb_bpp: u64,
+	memmap_ptr: uintptr,
+	memmap_len: u64,
+};
+
+@symbol("haema_main") fn haema_main(h: *info) never;
+
+export fn dispatch(h: *info) never = {
+	haema_main(h);
+};
