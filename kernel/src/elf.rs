@@ -55,11 +55,14 @@ pub fn spawn_all() {
     }
     let vfsd = spawn_image(0, CAP_IPC | CAP_KLOG);
     let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG);
+    let klogd: u64 = 0;
     syscall::set_vfs_box(sched::task_mbox(vfsd));
     log::puts("elf: vfsd task ");
     log::dec64(vfsd);
     log::puts(" hello task ");
     log::dec64(hello);
+    log::puts(" klogd task ");
+    log::dec64(klogd);
     log::putc(b'\n');
 }
 

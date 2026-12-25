@@ -29,6 +29,7 @@ boot: kernel
 userland:
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-vfsd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/vfsd/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-hello.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/hello/Cargo.toml
+	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-klogd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/klogd/Cargo.toml
 
 iso: boot userland
 	@mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root/boot
@@ -37,6 +38,7 @@ iso: boot userland
 	@cp $(ELF) $(BUILD)/iso-root/boot/kernel
 	@cp userland/vfsd/target/$(TARGET)/release/vfsd $(BUILD)/iso-root/boot/vfsd
 	@cp userland/hello/target/$(TARGET)/release/hello $(BUILD)/iso-root/boot/hello
+	@cp userland/klogd/target/$(TARGET)/release/klogd $(BUILD)/iso-root/boot/klogd
 	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios-cd.bin $(BUILD)/iso-root/
