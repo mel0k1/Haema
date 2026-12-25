@@ -29,6 +29,10 @@ jobs:
         with:
           name: haema-kernel
           path: build
+      - name: stage kernel archive
+        run: mv build/libhaema_kernel.a build/haema-kernel.a
+      - name: rust target
+        run: rustup target add x86_64-unknown-none
       - name: build hare toolchain
         run: |
           P=$HOME/hare-local
