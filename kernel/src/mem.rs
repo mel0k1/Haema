@@ -5,6 +5,7 @@ use core::ffi::c_void;
 pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     core::arch::naked_asm!(
         "mov rax, rdi",
+        "mov rcx, rdx",
         "rep movsb",
         "ret",
     );
@@ -15,6 +16,7 @@ pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize)
 pub unsafe extern "C" fn memmove(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     core::arch::naked_asm!(
         "mov rax, rdi",
+        "mov rcx, rdx",
         "rep movsb",
         "ret",
     );
