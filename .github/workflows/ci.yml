@@ -35,6 +35,8 @@ jobs:
         run: rustup target add x86_64-unknown-none
       - name: build hare toolchain
         run: |
+          sudo apt-get update
+          sudo apt-get install -y scdoc
           P=$HOME/hare-local
           mkdir -p $P/bin
           export PATH="$P/bin:$PATH"
