@@ -1,0 +1,170 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use crate::ipc::{self, Message};
+use crate::log;
+use crate::mm;
+use crate::sched;
+
+pub const S_OPEN: u64 = 0;
+pub const S_READ: u64 = 1;
+pub const S_WRITE: u64 = 2;
+pub const S_CLOSE: u64 = 3;
+pub const S_YIELD: u64 = 4;
+pub const S_RECV: u64 = 5;
+pub const S_SEND: u64 = 6;
+pub const S_EXIT: u64 = 7;
+pub const S_KLOG: u64 = 8;
+
+pub const CAP_VFS: u64 = 1 << 0;
+pub const CAP_KLOG: u64 = 1 << 1;
+pub const CAP_IPC: u64 = 1 << 2;
+
+const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
+
+const E_PERM: u64 = 1;
+const E_INVAL: u64 = 2;
+const E_BUSY: u64 = 5;
+const E_IO: u64 = 6;
+
+const KLOG_MAX: u64 = 4096;
+const PATH_MAX: u64 = 256;
+const IO_MAX: u64 = 65536;
+
+static VFS_MBOX: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_vfs_box(id: u64) {
+    VFS_MBOX.store(id, Ordering::Relaxed);
+}
+
+fn neg(e: u64) -> u64 {
+    e.wrapping_neg()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
+    sched::mark_syscall(true);
+    let num = unsafe { *frame.add(15) };
+    let a1 = unsafe { *frame.add(10) };
+    let a2 = unsafe { *frame.add(11) };
+    let a3 = unsafe { *frame.add(12) };
+    if num == S_EXIT {
+        return sched::kill_current(frame);
+    }
+    if num == S_YIELD {
+        unsafe { *frame.add(15) = 0 };
+        return sched::yield_handler(frame);
+    }
+    let ret = match num {
+        S_OPEN => {
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a1, a2) || a2 == 0 || a2 > PATH_MAX {
+                neg(E_INVAL)
+            } else {
+                vfs_roundtrip(1, a1, a2, 0)
+            }
+        }
+        S_READ => {
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a2, a3) || a3 > IO_MAX {
+                neg(E_INVAL)
+            } else {
+                vfs_roundtrip(2, a1, a2, a3)
+            }
+        }
+        S_WRITE => {
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a2, a3) || a3 > IO_MAX {
+                neg(E_INVAL)
+            } else {
+                vfs_roundtrip(3, a1, a2, a3)
+            }
+        }
+        S_CLOSE => {
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else {
+                vfs_roundtrip(4, a1, 0, 0)
+            }
+        }
+        S_RECV => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a1, (ipc::WORDS as u64) * 8) {
+                neg(E_INVAL)
+            } else {
+                let mbox = sched::current_mbox();
+                let m = ipc::recv(mbox);
+                unsafe {
+                    for i in 0..ipc::WORDS {
+                        core::ptr::write((a1 + (i as u64) * 8) as *mut u64, m.words[i]);
+                    }
+                }
+                0
+            }
+        }
+        S_SEND => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a2, (ipc::WORDS as u64) * 8) {
+                neg(E_INVAL)
+            } else {
+                let mut words = [0u64; 5];
+                unsafe {
+                    for i in 0..ipc::WORDS {
+                        words[i] = core::ptr::read((a2 + (i as u64) * 8) as *const u64);
+                    }
+                }
+                if ipc::send(a1, Message { words }) {
+                    0
+                } else {
+                    neg(E_BUSY)
+                }
+            }
+        }
+        S_KLOG => {
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a1, a2) || a2 > KLOG_MAX {
+                neg(E_INVAL)
+            } else {
+                let p = a1 as *const u8;
+                unsafe {
+                    for i in 0..a2 {
+                        log::putc(core::ptr::read(p.add(i as usize)));
+                    }
+                }
+                0
+            }
+        }
+        _ => neg(E_INVAL),
+    };
+    unsafe { *frame.add(15) = ret };
+    sched::mark_syscall(false);
+    0
+}
+
+fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
+    let mbox = sched::current_mbox();
+    let vfs = VFS_MBOX.load(Ordering::Relaxed);
+    if vfs == 0 {
+        return neg(E_IO);
+    }
+    let req = Message {
+        words: [op, a, b, c, mbox],
+    };
+    if !ipc::send(vfs, req) {
+        return neg(E_BUSY);
+    }
+    loop {
+        let m = ipc::recv(mbox);
+        if m.words[0] == REPLY_MAGIC {
+            if m.words[2] != 0 {
+                return neg(m.words[2]);
+            }
+            return m.words[1];
+        }
+    }
+}
