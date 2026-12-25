@@ -80,6 +80,8 @@ arch.halt:
 .macro isr_stub n
         .section .text.arch.isr_\n, "ax"
 arch.isr_\n:
+        pushq %rsi
+        pushq %rdi
         pushq $\n
         jmp arch.idt_common
 .endm
@@ -120,8 +122,11 @@ isr_stub 31
 .section .text.arch.idt_common, "ax"
 .global arch.idt_common
 arch.idt_common:
-        movq (%rsp), %rdi
-        movq 16(%rsp), %rdx
+        movq (%rsp), %r8
+        movq 8(%rsp), %r9
+        movq 16(%rsp), %rdi
+        movq 24(%rsp), %rcx
+        movq 32(%rsp), %rdx
         xorl %esi, %esi
         cmpq $14, %rdi
         jne 1f
