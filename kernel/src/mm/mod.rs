@@ -29,6 +29,11 @@ pub fn init(info: &Handoff) {
         log::putc(b'\n');
         i += 1;
     }
+    let mut sp: u64 = 0;
+    unsafe { core::arch::asm!("mov {}, rsp", out(reg) sp) };
+    log::puts("rsp1=0x");
+    log::hex64(sp);
+    log::putc(b'\n');
     let mut vm = paging::init(info);
     vm.map_range(
         HEAP_BASE,
