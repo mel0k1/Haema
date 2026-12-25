@@ -1,0 +1,114 @@
+namespace haema.devd
+
+@derive(Copy, Eq, Show) pub enum Kind {
+    Uart,
+    Nvme,
+    Ahci,
+    Net,
+    Rtc,
+}
+
+@derive(Copy, Eq, Show) pub struct Device {
+    id: u64,
+    kind: Kind,
+    base: u64,
+    length: u64,
+    owner: Option<u64>,
+}
+
+pub struct Registry {
+    devices: Vec<Device>,
+    next: u64,
+}
+
+pub fn Registry.new() -> Registry {
+    let devices: Vec<Device> = []
+    Registry { devices, next: 1 }
+}
+
+pub fn Registry.add(mut r: Registry, kind: Kind, base: u64, length: u64) -> u64 {
+    let id = r.next
+    r.next += 1
+    r.devices.push(Device { id, kind, base, length, owner: .None })
+    id
+}
+
+pub fn Registry.claim(mut r: Registry, id: u64, client: u64) -> () fails { haema.protocol.Err } {
+    let i = 0
+    while i < r.devices.len() {
+        if r.devices[i].id == id {
+            if r.devices[i].owner is .Some(other) {
+                if other != client {
+                    fail .NoCap
+                }
+                return
+            }
+            r.devices[i].owner = .Some(client)
+            return
+        }
+        i += 1
+    }
+    fail .NotFound
+}
+
+pub fn Registry.release(mut r: Registry, id: u64, client: u64) -> () fails { haema.protocol.Err } {
+    let i = 0
+    while i < r.devices.len() {
+        if r.devices[i].id == id {
+            if r.devices[i].owner is .Some(other) {
+                if other != client {
+                    fail .NoCap
+                }
+            } else {
+                fail .BadArg
+            }
+            r.devices[i].owner = .None
+            return
+        }
+        i += 1
+    }
+    fail .NotFound
+}
+
+pub fn Registry.find_free(r: Registry, kind: Kind) -> Option<Device> {
+    let i = 0
+    while i < r.devices.len() {
+        let d = r.devices[i]
+        if d.kind == kind && (d.owner is .None) {
+            return .Some(d)
+        }
+        i += 1
+    }
+    .None
+}
+
+test "claim and release" {
+    let r = Registry.new()
+    let id = r.add(.Uart, 0x3f8, 8)
+    r.claim(id, 7)?
+    r.release(id, 7)?
+    let d = r.find_free(.Uart)
+    assert d is .Some(_)
+}
+
+test "double claim fails" {
+    let r = Registry.new()
+    let id = r.add(.Net, 0xc000, 16)
+    r.claim(id, 1)?
+    let again = try {
+        r.claim(id, 2)?
+        0u64
+    } catch { _ => 1u64 }
+    assert again == 1
+}
+
+test "wrong owner release fails" {
+    let r = Registry.new()
+    let id = r.add(.Rtc, 0x70, 2)
+    r.claim(id, 3)?
+    let missed = try {
+        r.release(id, 4)?
+        0u64
+    } catch { _ => 1u64 }
+    assert missed == 1
+}

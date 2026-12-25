@@ -1,0 +1,90 @@
+namespace haema.netd
+
+@derive(Copy, Eq, Show) pub struct Ipv4 {
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+}
+
+pub fn Ipv4.to_u32(x: Ipv4) -> u64 {
+    (x.a.to_u64() << 24) | (x.b.to_u64() << 16) | (x.c.to_u64() << 8) | x.d.to_u64()
+}
+
+pub fn Ipv4.show(x: Ipv4) -> str {
+    "${x.a}.${x.b}.${x.c}.${x.d}"
+}
+
+pub struct Queue {
+    frames: Vec<Vec<u8>>,
+    cap: u64,
+}
+
+pub fn Queue.new(cap: u64) -> Queue {
+    let frames: Vec<Vec<u8>> = []
+    Queue { frames, cap }
+}
+
+pub fn Queue.push(mut q: Queue, frame: Vec<u8>) -> () fails { haema.protocol.Err } {
+    if q.frames.len() >= q.cap {
+        fail .Full
+    }
+    q.frames.push(frame.clone())
+}
+
+pub fn Queue.pop(mut q: Queue) -> Vec<u8> fails { haema.protocol.Err } {
+    if q.frames.len() == 0 {
+        fail .Empty
+    }
+    let head = q.frames[0].clone()
+    let out: Vec<Vec<u8>> = []
+    let i = 1u64
+    while i < q.frames.len() {
+        out.push(q.frames[i].clone())
+        i += 1
+    }
+    q.frames = out
+    head
+}
+
+pub fn checksum16(data: Vec<u8>) -> u64 {
+    let sum = 0u64
+    let i = 0u64
+    while i + 1 < data.len() {
+        let hi = data[i].to_u64() << 8
+        let lo = data[i + 1].to_u64()
+        sum += hi + lo
+        i += 2
+    }
+    if i < data.len() {
+        sum += data[i].to_u64() << 8
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16)
+    }
+    0xffff - sum
+}
+
+test "ipv4 format" {
+    let a = Ipv4 { a: 10u8, b: 0u8, c: 0u8, d: 1u8 }
+    assert Ipv4.to_u32(a) == 0x0a000001
+    assert Ipv4.show(a) == "10.0.0.1"
+}
+
+test "checksum" {
+    let data: Vec<u8> = [0x01u8, 0x00u8, 0xf7u8]
+    assert checksum16(data) == 0x07ff
+}
+
+test "queue bounds" {
+    let q = Queue.new(1)
+    let f: Vec<u8> = [1u8, 2u8]
+    q.push(f)?
+    let head = q.pop()?
+    assert head.len() == 2
+    let missed = try {
+        q.pop()?
+        0u64
+    } catch { _ => 1u64 }
+    assert missed == 1
+}

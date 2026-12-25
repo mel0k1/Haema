@@ -1,0 +1,127 @@
+namespace haema.vfs
+
+@derive(Copy, Eq, Show) pub enum Kind {
+    File,
+    Dir,
+}
+
+pub struct Entry {
+    path: str,
+    kind: Kind,
+    data: Vec<u8>,
+}
+
+pub struct Vfs {
+    entries: Vec<Entry>,
+}
+
+pub fn Vfs.new() -> Vfs {
+    let entries: Vec<Entry> = []
+    Vfs { entries }
+}
+
+pub fn Vfs.exists(v: Vfs, path: str) -> bool {
+    let i = 0u64
+    while i < v.entries.len() {
+        if v.entries[i].path == path {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn Vfs.mkdir(mut v: Vfs, move path: str) -> () fails { haema.protocol.Err } {
+    if path.len() == 0 {
+        fail .BadArg
+    }
+    if v.exists(path) {
+        fail .BadArg
+    }
+    let data: Vec<u8> = []
+    v.entries.push(Entry { path, kind: .Dir, data })
+}
+
+pub fn Vfs.write(mut v: Vfs, move path: str, bytes: [u8]) -> u64 fails { haema.protocol.Err } {
+    let i = 0u64
+    while i < v.entries.len() {
+        if v.entries[i].path == path {
+            if v.entries[i].kind is .Dir {
+                fail .IsDir
+            }
+            let data: Vec<u8> = []
+            for b in bytes {
+                data.push(b)
+            }
+            v.entries[i].data = data
+            return bytes.len()
+        }
+        i += 1
+    }
+    let data: Vec<u8> = []
+    for b in bytes {
+        data.push(b)
+    }
+    v.entries.push(Entry { path, kind: .File, data })
+    bytes.len()
+}
+
+pub fn Vfs.read(v: Vfs, path: str) -> Vec<u8> fails { haema.protocol.Err } {
+    let i = 0u64
+    while i < v.entries.len() {
+        let e = v.entries[i]
+        if e.path == path {
+            if e.kind is .Dir {
+                fail .IsDir
+            }
+            return e.data.clone()
+        }
+        i += 1
+    }
+    fail .NotFound
+}
+
+pub fn Vfs.list(v: Vfs, prefix: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in v.entries {
+        if starts_with(e.path, prefix) {
+            out.push(e.path.clone())
+        }
+    }
+    out
+}
+
+priv fn starts_with(s: str, p: str) -> bool {
+    let n = p.len()
+    if s.len() < n {
+        return false
+    }
+    let i = 0u64
+    while i < n {
+        if s.byte(i) != p.byte(i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+test "vfs round trip" {
+    let v = Vfs.new()
+    v.mkdir("/tmp")?
+    let n = v.write("/tmp/notes.txt", [104u8, 105u8])?
+    assert n == 2
+    let data = v.read("/tmp/notes.txt")?
+    assert data.len() == 2
+    assert v.exists("/tmp/notes.txt")
+    assert v.list("/tmp").len() == 2
+}
+
+test "read missing fails" {
+    let v = Vfs.new()
+    let missed = try {
+        v.read("/nope")?
+        0u64
+    } catch { _ => 1u64 }
+    assert missed == 1
+}

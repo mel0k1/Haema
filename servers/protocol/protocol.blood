@@ -1,0 +1,76 @@
+namespace haema.protocol
+
+pub const VERSION: u64 = 1
+
+@derive(Copy, Eq, Show) pub enum Op {
+    Open,
+    Read,
+    Write,
+    Stat,
+    Close,
+    Bind,
+    Send,
+    Recv,
+    Probe,
+    Grant,
+    Nop,
+}
+
+@derive(Copy, Eq, Show) pub enum Err {
+    NoCap,
+    NotFound,
+    NotDir,
+    IsDir,
+    Full,
+    Empty,
+    BadArg,
+    Io,
+}
+
+pub struct Message {
+    id: u64,
+    op: Op,
+    cap: u64,
+    arg: u64,
+    extra: u64,
+    payload: Vec<u8>,
+}
+
+pub fn Message.new(id: u64, op: Op, cap: u64) -> Message {
+    let payload: Vec<u8> = []
+    Message { id, op, cap, arg: 0, extra: 0, payload }
+}
+
+pub fn Message.reply_ok(id: u64, value: u64, move payload: Vec<u8>) -> Message {
+    Message { id, op: .Nop, cap: 0, arg: value, extra: 0, payload }
+}
+
+pub fn Message.reply_err(id: u64, e: Err) -> Message {
+    let payload: Vec<u8> = []
+    Message { id, op: .Nop, cap: 0, arg: e.code(), extra: 0, payload }
+}
+
+pub fn Err.code(e: Err) -> u64 {
+    match e {
+        .NoCap => 1,
+        .NotFound => 2,
+        .NotDir => 3,
+        .IsDir => 4,
+        .Full => 5,
+        .Empty => 6,
+        .BadArg => 7,
+        .Io => 8,
+    }
+}
+
+test "error codes" {
+    assert Err.NoCap.code() == 1
+    assert Err.Io.code() == 8
+}
+
+test "replies" {
+    let ok = Message.reply_ok(5, 42, move [])
+    assert ok.arg == 42
+    let bad = Message.reply_err(6, .NotFound)
+    assert bad.arg == 2
+}

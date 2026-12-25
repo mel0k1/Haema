@@ -1,0 +1,1 @@
+Package { name: "netd", caps: [], deps: [Dep { name: "protocol", source: .Path { path: "../protocol" } }] }
