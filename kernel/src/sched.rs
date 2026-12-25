@@ -1,6 +1,8 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use crate::cpu;
 use crate::halt;
+use crate::ipc;
 use crate::log;
 use crate::mm;
 
@@ -14,14 +16,23 @@ const FRAME_SLOTS: usize = 22;
 const MAX_TASKS: usize = 8;
 const QUEUE_CAP: usize = 64;
 
+const USER_CS: u64 = 0x2b;
+const USER_SS: u64 = 0x33;
+const USER_RFLAGS: u64 = 0x202;
+
 pub struct Task {
     pub state: u8,
     pub ctx: u64,
+    pub kstack: u64,
+    pub mbox: u64,
+    pub caps: u64,
+    pub sysc: bool,
 }
 
 const READY: u8 = 0;
 const RUNNING: u8 = 1;
 const BLOCKED: u8 = 2;
+const DEAD: u8 = 3;
 
 pub struct Scheduler {
     tasks: [Option<Task>; MAX_TASKS],
@@ -76,34 +87,43 @@ impl Scheduler {
 
 static SCHED: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler::new());
 
-pub fn spawn(entry: fn() -> !) -> u64 {
+fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64) -> u64 {
     let mut s = SCHED.lock();
     let id = s.next_id;
     s.next_id += 1;
     let stack = mm::alloc_stack(STACK_PAGES);
     let top = stack + STACK_PAGES * 4096;
     let base = top - (FRAME_SLOTS as u64 * 8);
-    unsafe { build_frame(base, entry as usize as u64) };
+    unsafe { build_frame(base, entry, ss, rsp, cs, rflags) };
+    let mbox = ipc::create();
     let i = (id - 1) as usize;
     s.tasks[i] = Some(Task {
         state: READY,
         ctx: base,
+        kstack: top,
+        mbox,
+        caps,
+        sysc: false,
     });
     s.push(id);
     id
 }
 
-unsafe fn build_frame(base: u64, entry: u64) {
+pub fn spawn_user(entry: u64, ustack: u64, caps: u64) -> u64 {
+    register_task(caps, entry, USER_SS, ustack, USER_CS, USER_RFLAGS)
+}
+
+unsafe fn build_frame(base: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64) {
     let p = base as *mut u64;
     for i in 0..FRAME_SLOTS {
         unsafe { core::ptr::write(p.add(i), 0u64) };
     }
     unsafe {
         core::ptr::write(p.add(17), entry);
-        core::ptr::write(p.add(18), 0x08);
-        core::ptr::write(p.add(19), 0x202);
-        core::ptr::write(p.add(20), base);
-        core::ptr::write(p.add(21), 0);
+        core::ptr::write(p.add(18), cs);
+        core::ptr::write(p.add(19), rflags);
+        core::ptr::write(p.add(20), rsp);
+        core::ptr::write(p.add(21), ss);
     }
 }
 
@@ -112,6 +132,13 @@ unsafe extern "C" fn enter_first(ctx: u64) -> ! {
     core::arch::naked_asm!(
         "mov rsp, rdi",
         "add rsp, 8",
+        "mov rax, [rsp+136]",
+        "test al, 3",
+        "jz 9f",
+        "mov ax, 0x33",
+        "mov ds, ax",
+        "mov es, ax",
+        "9:",
         "pop r15",
         "pop r14",
         "pop r13",
@@ -145,13 +172,32 @@ pub fn dispatch() -> ! {
             t.ctx
         };
         s.current = id;
+        let kstack = s.get(id).kstack;
+        cpu::enter_task(kstack);
         next
     };
     unsafe { enter_first(next) }
 }
 
-pub fn yield_now() {
-    unsafe { core::arch::asm!("int 0x40", options(nomem, nostack)) };
+pub fn task_mbox(id: u64) -> u64 {
+    let s = SCHED.lock();
+    let i = (id - 1) as usize;
+    match &s.tasks[i] {
+        Some(t) => t.mbox,
+        None => 0,
+    }
+}
+
+pub fn current_mbox() -> u64 {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    s.get(cur).mbox
+}
+
+pub fn current_caps() -> u64 {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    s.get(cur).caps
 }
 
 pub fn block_on_mailbox(mbox: u64) {
@@ -165,14 +211,33 @@ pub fn wake_mailbox(mbox: u64) {
     while i < MAX_TASKS {
         if s.wait_mbox[i] == mbox {
             let id = (i + 1) as u64;
-            let t = s.get(id);
-            if t.state == BLOCKED {
-                t.state = READY;
+            let state = s.get(id).state;
+            if state == BLOCKED {
+                s.get(id).state = READY;
                 s.push(id);
             }
         }
         i += 1;
     }
+}
+
+fn switch_to(s: &mut Scheduler, nid: u64) -> u64 {
+    let next = {
+        let t = s.get(nid);
+        t.state = RUNNING;
+        t.ctx
+    };
+    s.current = nid;
+    let kstack = s.get(nid).kstack;
+    cpu::enter_task(kstack);
+    let sysc = s.get(nid).sysc;
+    next | (sysc as u64)
+}
+
+pub fn mark_syscall(on: bool) {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    s.get(cur).sysc = on;
 }
 
 fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
@@ -205,20 +270,40 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
         QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
         return 0;
     }
-    let next = {
-        let t = s.get(nid);
-        t.state = RUNNING;
-        t.ctx
-    };
-    s.current = nid;
     QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
-    next
+    switch_to(s, nid)
 }
 
 pub fn yield_handler(frame: *mut u64) -> u64 {
     let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
     let mut s = SCHED.lock();
     pick_next(&mut s, frame, mbox)
+}
+
+pub fn kill_current(frame: *mut u64) -> u64 {
+    let next = {
+        let mut s = SCHED.lock();
+        let cur = s.current;
+        {
+            let t = s.get(cur);
+            t.state = DEAD;
+            t.ctx = frame as usize as u64;
+        }
+        let i = (cur - 1) as usize;
+        s.wait_mbox[i] = 0;
+        match s.pop() {
+            Some(nid) => {
+                QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+                switch_to(&mut s, nid)
+            }
+            None => {
+                drop(s);
+                log::puts("init: userland complete, halting\n");
+                halt();
+            }
+        }
+    };
+    next
 }
 
 pub fn tick(frame: *mut u64) -> u64 {

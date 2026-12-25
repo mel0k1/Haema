@@ -1,6 +1,6 @@
 use crate::sched;
 
-pub const WORDS: usize = 4;
+pub const WORDS: usize = 5;
 
 #[derive(Clone, Copy)]
 pub struct Message {
@@ -17,13 +17,11 @@ pub struct Mailbox {
 }
 
 impl Mailbox {
-    const fn new() -> Mailbox {
-        Mailbox {
-            ring: [const { None }; CAP],
-            head: 0,
-            tail: 0,
-        }
-    }
+    const EMPTY: Mailbox = Mailbox {
+        ring: [const { None }; CAP],
+        head: 0,
+        tail: 0,
+    };
 
     fn push(&mut self, m: Message) -> bool {
         let next = (self.tail + 1) % CAP;
@@ -46,12 +44,14 @@ impl Mailbox {
 }
 
 pub struct Ipc {
-    boxes: [Option<Mailbox>; MAX_BOXES],
+    boxes: [Mailbox; MAX_BOXES],
+    used: [bool; MAX_BOXES],
     next: u64,
 }
 
 static IPC: spin::Mutex<Ipc> = spin::Mutex::new(Ipc {
-    boxes: [const { None }; MAX_BOXES],
+    boxes: [Mailbox::EMPTY; MAX_BOXES],
+    used: [false; MAX_BOXES],
     next: 1,
 });
 
@@ -60,17 +60,19 @@ pub fn create() -> u64 {
     let id = ipc.next;
     ipc.next += 1;
     let i = (id - 1) as usize;
-    ipc.boxes[i] = Some(Mailbox::new());
+    ipc.used[i] = true;
+    ipc.boxes[i].head = 0;
+    ipc.boxes[i].tail = 0;
     id
 }
 
 pub fn send(id: u64, msg: Message) -> bool {
     let mut ipc = IPC.lock();
     let i = (id - 1) as usize;
-    let Some(b) = ipc.boxes[i].as_mut() else {
+    if i >= MAX_BOXES || !ipc.used[i] {
         return false;
-    };
-    if !b.push(msg) {
+    }
+    if !ipc.boxes[i].push(msg) {
         return false;
     }
     drop(ipc);
@@ -78,16 +80,19 @@ pub fn send(id: u64, msg: Message) -> bool {
     true
 }
 
+pub fn try_recv(id: u64) -> Option<Message> {
+    let mut ipc = IPC.lock();
+    let i = (id - 1) as usize;
+    if i >= MAX_BOXES || !ipc.used[i] {
+        return None;
+    }
+    ipc.boxes[i].pop()
+}
+
 pub fn recv(id: u64) -> Message {
     loop {
-        {
-            let mut ipc = IPC.lock();
-            let i = (id - 1) as usize;
-            if let Some(b) = ipc.boxes[i].as_mut() {
-                if let Some(m) = b.pop() {
-                    return m;
-                }
-            }
+        if let Some(m) = try_recv(id) {
+            return m;
         }
         sched::block_on_mailbox(id);
     }

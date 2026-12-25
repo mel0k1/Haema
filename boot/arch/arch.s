@@ -97,9 +97,34 @@ arch.isr_\n:
         jmp arch.fault_err
 .endm
 
+.macro user_seg
+        movq 136(%rsp), %rax
+        testb $3, %al
+        jz 8f
+        movw $0x33, %ax
+        movw %ax, %ds
+        movw %ax, %es
+8:
+.endm
+
+.macro user_fix
+        movq 136(%rsp), %rax
+        testb $3, %al
+        jz 8f
+        swapgs
+        movw $0x33, %ax
+        movw %ax, %ds
+        movw %ax, %es
+8:
+.endm
+
 .macro irq_stub n
         .section .text.arch.isr_\n, "ax"
 arch.isr_\n:
+        testb $3, 8(%rsp)
+        jz 7f
+        swapgs
+7:
         pushq $\n
         pushq %rax
         pushq %rbx
@@ -121,8 +146,14 @@ arch.isr_\n:
         call haema_irq
         testq %rax, %rax
         jz 1f
+        testb $1, %al
+        jz 6f
+        swapgs
+6:
+        andq $-16, %rax
         movq %rax, %rsp
         addq $8, %rsp
+        user_seg
         popq %r15
         popq %r14
         popq %r13
@@ -142,6 +173,7 @@ arch.isr_\n:
         iretq
 1:
         addq $8, %rsp
+        user_fix
         popq %r15
         popq %r14
         popq %r13

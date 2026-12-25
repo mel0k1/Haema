@@ -18,6 +18,10 @@ let tss_data: tss = tss {
 
 let ist_stack: [16384]u8 = [0...];
 
+export fn set_rsp0(v: u64) void = {
+	tss_data.rsp0 = v;
+};
+
 type tss = struct {
         res0: u32,
         rsp0: u64,

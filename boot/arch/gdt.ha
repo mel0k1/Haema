@@ -6,7 +6,15 @@ type gdt_ptr = struct @packed {
         base: u64,
 };
 
-let table: [5]u64 = [0, 0x00209a0000000000, 0x0000920000000000, 0, 0];
+let table: [7]u64 = [
+	0,
+	0x00209a0000000000,
+	0x0000920000000000,
+	0,
+	0,
+	0x0020fb0000000000,
+	0x0020f30000000000,
+];
 
 export fn init_gdt() void = {
         const top = (&ist_stack: uintptr: u64 + len(ist_stack): u64) & ~15u64;
@@ -20,7 +28,7 @@ export fn init_gdt() void = {
                 | (((base >> 24) & 0xff) << 56);
         table[4] = base >> 32;
         const gdt = gdt_ptr {
-                limit = (size([5]u64) - 1): u16,
+                limit = (size([7]u64) - 1): u16,
                 base = &table: uintptr: u64,
         };
         lgdt(&gdt);

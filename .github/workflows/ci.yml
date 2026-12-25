@@ -69,7 +69,9 @@ jobs:
           sudo apt-get install -y qemu-system-x86
           timeout 180 make run > serial.log || true
           cat serial.log
-          grep -q "demo complete" serial.log
+          grep -q "vfsd: ramfs up" serial.log
+          grep -q "Haema 0.3: vfsd serves files from ring 3" serial.log
+          grep -q "hello: ring 3 syscall ok" serial.log
       - uses: actions/upload-artifact@v4
         with:
           name: haema-iso

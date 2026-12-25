@@ -8,7 +8,7 @@ LIMINE_VERSION := 12.12.0
 LIMINE_DIR := $(BUILD)/limine
 QEMU ?= qemu-system-x86_64
 
-.PHONY: all kernel boot iso run clean
+.PHONY: all kernel boot userland iso run clean
 
 all: iso
 
@@ -23,13 +23,20 @@ boot: kernel
 	@mkdir -p boot/kobjs
 	@cd boot/kobjs && ar x ../libhaema_kernel.a
 	@cd boot && for o in kobjs/*.o; do echo "INPUT($$PWD/$$o)" >> kobjs.sc; done
+	@rm -rf $(HOME)/.cache/hare
 	@cd boot && HAREPATH=. hare build -F -R -o ../$(ELF) main.ha
 
-iso: boot
+userland:
+	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-vfsd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/vfsd/Cargo.toml
+	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-hello.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/hello/Cargo.toml
+
+iso: boot userland
 	@mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root/boot
 	@test -f $(LIMINE_DIR)/limine-binary/limine-bios.sys || curl -sL https://github.com/Limine-Bootloader/Limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz | tar -xz -C $(LIMINE_DIR)
 	@test -f $(LIMINE_DIR)/limine || cc -O2 -o $(LIMINE_DIR)/limine $(LIMINE_DIR)/limine-binary/limine.c
 	@cp $(ELF) $(BUILD)/iso-root/boot/kernel
+	@cp userland/vfsd/target/$(TARGET)/release/vfsd $(BUILD)/iso-root/boot/vfsd
+	@cp userland/hello/target/$(TARGET)/release/hello $(BUILD)/iso-root/boot/hello
 	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios-cd.bin $(BUILD)/iso-root/
@@ -41,5 +48,5 @@ run: iso
 	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -display none -serial stdio
 
 clean:
-	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target
+	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target
 

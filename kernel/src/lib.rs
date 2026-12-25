@@ -3,14 +3,17 @@
 
 extern crate alloc;
 
-mod demo;
+mod cpu;
+mod elf;
 mod handoff;
+mod init;
 mod ipc;
 mod irq;
 mod log;
 mod mem;
 mod mm;
 mod sched;
+mod syscall;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;
@@ -71,5 +74,5 @@ pub extern "C" fn haema_main(h: *const Handoff) -> ! {
     mm::init(&info);
     mm::selftest();
     irq::test_timer();
-    demo::run();
+    init::run(&info);
 }

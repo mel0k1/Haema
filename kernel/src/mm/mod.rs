@@ -13,7 +13,15 @@ pub const HEAP_BASE: u64 = 0xffff_c900_0000_0000;
 pub const HEAP_PAGES: u64 = 1024;
 const STACK_BASE: u64 = 0xffff_a800_0000_0000;
 
+pub const USER_CODE_BASE: u64 = 0x0000_0000_4000_0000;
+pub const USER_STACK_BASE: u64 = 0x0000_0000_6000_0000;
+pub const USER_TOP: u64 = 0x0000_0000_6800_0000;
+pub const USER_WINDOW: u64 = 0x0000_0000_0100_0000;
+pub const USTACK_PAGES: u64 = 16;
+
 static NEXT_STACK: AtomicU64 = AtomicU64::new(STACK_BASE);
+static NEXT_USER_WINDOW: AtomicU64 = AtomicU64::new(USER_CODE_BASE);
+static NEXT_USTACK: AtomicU64 = AtomicU64::new(USER_STACK_BASE);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
 
 pub fn init(info: &Handoff) {
@@ -112,4 +120,30 @@ pub fn map_mmio(va: u64, phys: u64) {
         phys,
         PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_CACHE,
     );
+}
+
+pub fn map_user_at(va: u64, pages: u64, exec: bool) {
+    let mut flags =
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    if !exec {
+        flags |= PageTableFlags::NO_EXECUTE;
+    }
+    VM.lock().as_mut().unwrap().map_range(va, pages, flags);
+}
+
+pub fn reserve_window() -> u64 {
+    NEXT_USER_WINDOW.fetch_add(USER_WINDOW, Ordering::Relaxed)
+}
+
+pub fn alloc_ustack() -> u64 {
+    let base = NEXT_USTACK.fetch_add(USTACK_PAGES * 4096, Ordering::Relaxed);
+    map_user_at(base, USTACK_PAGES, false);
+    base
+}
+
+pub fn user_range_ok(ptr: u64, len: u64) -> bool {
+    ptr >= USER_CODE_BASE
+        && ptr < USER_TOP
+        && len < USER_TOP - USER_CODE_BASE
+        && ptr + len <= USER_TOP
 }
