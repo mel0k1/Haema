@@ -127,8 +127,10 @@ arch.idt_common:
         movq 16(%rsp), %r9
         movq 24(%rsp), %rcx
         movq 32(%rsp), %rdx
+        movq 72(%rsp), %r10
         movq 56(%rsp), %rax
         pushq %rax
+        pushq %r10
         xorl %esi, %esi
         cmpq $14, %rdi
         jne 1f
