@@ -62,8 +62,8 @@ impl Handoff {
 
     pub fn entry(&self, i: usize) -> MemmapEntry {
         unsafe {
-            let p = self.memmap_ptr as *const MemmapEntry;
-            core::ptr::read(p.add(i))
+            let p = self.memmap_ptr as *const *const MemmapEntry;
+            core::ptr::read(core::ptr::read(p.add(i)))
         }
     }
 }
