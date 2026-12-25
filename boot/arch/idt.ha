@@ -48,9 +48,13 @@ export fn init_idt() void = {
 	lidt(&idt);
 };
 
-fn fault(vector: u64) never = {
+fn fault(vector: u64, cr2: u64, rip: u64) never = {
 	puts("cpu fault 0x");
 	puthex(vector);
+	puts(" cr2 0x");
+	puthex(cr2);
+	puts(" rip 0x");
+	puthex(rip);
 	putc('\n');
 	halt();
 };

@@ -121,6 +121,12 @@ isr_stub 31
 .global arch.idt_common
 arch.idt_common:
         movq (%rsp), %rdi
+        movq 16(%rsp), %rdx
+        xorl %esi, %esi
+        cmpq $14, %rdi
+        jne 1f
+        movq %cr2, %rsi
+1:
         call arch.fault
 1:
         hlt
