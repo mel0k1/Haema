@@ -1,0 +1,9 @@
+build/
+target/
+boot/libhaema_kernel.a
+boot/kobjs/
+boot/kobjs.sc
+*.iso
+*.o
+*.a
+*.elf
