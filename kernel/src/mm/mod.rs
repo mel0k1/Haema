@@ -17,23 +17,6 @@ static NEXT_STACK: AtomicU64 = AtomicU64::new(STACK_BASE);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
 
 pub fn init(info: &Handoff) {
-    let mut i = 0u64;
-    while i < info.memmap_len() {
-        let e = info.entry(i as usize);
-        log::puts("mm 0x");
-        log::hex64(e.base);
-        log::putc(b' ');
-        log::hex64(e.length);
-        log::putc(b' ');
-        log::hex64(e.kind);
-        log::putc(b'\n');
-        i += 1;
-    }
-    let mut sp: u64 = 0;
-    unsafe { core::arch::asm!("mov {}, rsp", out(reg) sp) };
-    log::puts("rsp1=0x");
-    log::hex64(sp);
-    log::putc(b'\n');
     let mut vm = paging::init(info);
     vm.map_range(
         HEAP_BASE,
