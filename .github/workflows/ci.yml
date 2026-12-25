@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+      - run: cargo build --release
+        working-directory: kernel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haema-kernel
+          path: kernel/target/x86_64-unknown-none/release/libhaema_kernel.a
+
+  boot:
+    needs: kernel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: haema-kernel
+          path: build
+      - name: build hare toolchain
+        run: |
+          P=$HOME/hare-local
+          mkdir -p $P/bin
+          git clone --depth 1 --branch v0.26.0 https://git.sr.ht/~sircmpwn/qbe qbe
+          git clone --depth 1 --branch v0.26.0 https://git.sr.ht/~sircmpwn/harec harec
+          git clone --depth 1 --branch v0.26.0 https://git.sr.ht/~sircmpwn/hare hare
+          cd qbe && make -j4
+          cp qbe $P/bin/
+          cd ../harec && cp configs/linux.mk config.mk && make -j4
+          cp .bin/harec $P/bin/
+          cd ../hare && cp configs/linux.mk config.mk
+          sed -i "s|PREFIX=/usr/local|PREFIX=$P|" config.mk
+          make -j4 && make install
+          echo "$P/bin" >> $GITHUB_PATH
+      - name: build kernel elf
+        run: make boot
+      - name: build iso
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xorriso
+          make iso
+      - name: smoke test
+        run: |
+          sudo apt-get install -y qemu-system-x86
+          timeout 180 make run > serial.log || true
+          cat serial.log
+          grep -q "demo complete" serial.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haema-iso
+          path: build/haema.iso
+
+  blood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: install blood toolchain
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --root "$HOME/.blood-root"
+          echo "$HOME/.blood-root/bin" >> $GITHUB_PATH
+      - run: blood check
+        working-directory: servers
+      - run: blood test --engine vm
+        working-directory: servers
