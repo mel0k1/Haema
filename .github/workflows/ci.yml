@@ -52,7 +52,7 @@ jobs:
           cp .bin/harec $P/bin/
           cd ../hare
           cp configs/linux.mk config.mk
-          sed -i "s|PREFIX=/usr/local|PREFIX=$P|" config.mk
+          sed -i "s|PREFIX = /usr/local|PREFIX = $P|" config.mk
           make -j4
           make install
           test -x $P/bin/hare
