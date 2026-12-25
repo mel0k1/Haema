@@ -37,16 +37,23 @@ jobs:
         run: |
           P=$HOME/hare-local
           mkdir -p $P/bin
+          export PATH="$P/bin:$PATH"
           git clone --depth 1 https://git.sr.ht/~sircmpwn/qbe qbe
           git clone --depth 1 --branch 0.26.0 https://git.sr.ht/~sircmpwn/harec harec
           git clone --depth 1 --branch 0.26.0.1 https://git.sr.ht/~sircmpwn/hare hare
-          cd qbe && make -j4
+          cd qbe
+          make -j4
           cp qbe $P/bin/
-          cd ../harec && cp configs/linux.mk config.mk && make -j4
+          cd ../harec
+          cp configs/linux.mk config.mk
+          make -j4
           cp .bin/harec $P/bin/
-          cd ../hare && cp configs/linux.mk config.mk
+          cd ../hare
+          cp configs/linux.mk config.mk
           sed -i "s|PREFIX=/usr/local|PREFIX=$P|" config.mk
-          make -j4 && make install
+          make -j4
+          make install
+          test -x $P/bin/hare
           echo "$P/bin" >> $GITHUB_PATH
       - name: build kernel elf
         run: make boot
