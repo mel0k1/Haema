@@ -1,7 +1,17 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use x86_64::structures::paging::{FrameAllocator, PhysFrame, Size4KiB};
 use x86_64::PhysAddr;
 
 use crate::handoff::{Handoff, MEMMAP_USABLE};
+
+const WORDS: usize = 8192;
+const FRAME: u64 = 4096;
+const KERNEL_RESERVE: u64 = 0x800000;
+
+static BITS: [AtomicU64; WORDS] = [const { AtomicU64::new(0) }; WORDS];
+static CURSOR: AtomicU64 = AtomicU64::new(0);
+static TOP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy)]
 struct Region {
@@ -11,58 +21,121 @@ struct Region {
 
 const MAX_REGIONS: usize = 16;
 
-pub struct FrameAlloc {
-    regions: [Option<Region>; MAX_REGIONS],
-    count: usize,
-    index: usize,
-    cursor: u64,
+fn mark_used(frame: u64) {
+    let idx = frame / FRAME;
+    if idx >= (WORDS * 64) as u64 {
+        return;
+    }
+    BITS[(idx / 64) as usize].fetch_or(1u64 << (idx % 64), Ordering::Relaxed);
 }
+
+fn mark_free(frame: u64) {
+    let idx = frame / FRAME;
+    if idx >= (WORDS * 64) as u64 {
+        return;
+    }
+    BITS[(idx / 64) as usize].fetch_and(!(1u64 << (idx % 64)), Ordering::Relaxed);
+}
+
+fn is_used(frame: u64) -> bool {
+    let idx = frame / FRAME;
+    if idx >= (WORDS * 64) as u64 {
+        return true;
+    }
+    BITS[(idx / 64) as usize].load(Ordering::Relaxed) & (1u64 << (idx % 64)) != 0
+}
+
+pub struct FrameAlloc;
 
 impl FrameAlloc {
     pub fn new(info: &Handoff) -> FrameAlloc {
-        let mut fa = FrameAlloc {
-            regions: [None; MAX_REGIONS],
-            count: 0,
-            index: 0,
-            cursor: 0,
-        };
+        let mut regions: [Option<Region>; MAX_REGIONS] = [None; MAX_REGIONS];
+        let mut count = 0usize;
+        let mut top = 0u64;
         for i in 0..info.memmap_len() {
             let e = info.entry(i as usize);
             if e.kind != MEMMAP_USABLE {
                 continue;
             }
-            let mut base = e.base.max(0x100000);
-            let kphys = info.kernel_phys();
-            if e.base <= kphys && e.base + e.length > kphys {
-                base = base.max(kphys + 0x800000);
-            }
-            let base = (base + 4095) & !4095u64;
-            let end = (e.base + e.length) & !4095u64;
-            if base < end && fa.count < MAX_REGIONS {
-                fa.regions[fa.count] = Some(Region { base, end });
-                fa.count += 1;
+            let base = ((e.base + FRAME - 1) & !(FRAME - 1)).max(FRAME);
+            let end = (e.base + e.length) & !(FRAME - 1);
+            if base < end && count < MAX_REGIONS {
+                regions[count] = Some(Region { base, end });
+                count += 1;
+                if end > top {
+                    top = end;
+                }
             }
         }
-        if fa.count > 0 {
-            fa.cursor = fa.regions[0].unwrap().base;
+        let usable_frames = top / FRAME;
+        for w in 0..WORDS.min(((usable_frames + 63) / 64) as usize) {
+            BITS[w].store(u64::MAX, Ordering::Relaxed);
         }
-        fa
+        let kphys = info.kernel_phys();
+        for r in regions[..count].iter().flatten() {
+            let mut f = r.base;
+            while f < r.end {
+                if f >= kphys && f < kphys + KERNEL_RESERVE {
+                    f += FRAME;
+                    continue;
+                }
+                mark_free(f);
+                f += FRAME;
+            }
+        }
+        TOP.store(top, Ordering::Relaxed);
+        CURSOR.store(0, Ordering::Relaxed);
+        FrameAlloc
     }
 
     pub fn alloc(&mut self) -> Option<u64> {
-        while self.index < self.count {
-            let r = self.regions[self.index].unwrap();
-            let f = (self.cursor + 4095) & !4095u64;
-            if f + 4096 <= r.end {
-                self.cursor = f + 4096;
-                return Some(f);
-            }
-            self.index += 1;
-            if self.index < self.count {
-                self.cursor = self.regions[self.index].unwrap().base;
+        let total = (TOP.load(Ordering::Relaxed) / FRAME) as usize;
+        let words = total.div_ceil(64);
+        let start = (CURSOR.load(Ordering::Relaxed) as usize) % words.max(1);
+        for off in 0..words {
+            let w = (start + off) % words;
+            let mut bits = BITS[w].load(Ordering::Relaxed);
+            while bits != u64::MAX {
+                let bit = (!bits).trailing_zeros() as u64;
+                let mask = 1u64 << bit;
+                match BITS[w].compare_exchange_weak(
+                    bits,
+                    bits | mask,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => {
+                        let idx = w as u64 * 64 + bit;
+                        CURSOR.store(idx, Ordering::Relaxed);
+                        return Some(idx * FRAME);
+                    }
+                    Err(b) => bits = b,
+                }
             }
         }
         None
+    }
+
+    pub fn free(&mut self, frame: u64) {
+        if frame % FRAME != 0 {
+            return;
+        }
+        if frame < FRAME || frame >= TOP.load(Ordering::Relaxed) {
+            return;
+        }
+        if is_used(frame) {
+            mark_free(frame);
+        }
+    }
+
+    pub fn free_count(&self) -> u64 {
+        let total = (TOP.load(Ordering::Relaxed) / FRAME) as usize;
+        let words = total.div_ceil(64);
+        let mut n = 0u64;
+        for w in BITS.iter().take(words) {
+            n += (!w.load(Ordering::Relaxed)).count_ones() as u64;
+        }
+        n
     }
 }
 
