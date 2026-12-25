@@ -13,10 +13,6 @@ pub fn used() -> usize {
     HEAP.lock().used()
 }
 
-pub fn free() -> usize {
-    HEAP.lock().free()
-}
-
 pub fn probe(layout: Layout) -> *mut u8 {
     unsafe { GlobalAlloc::alloc(&HEAP, layout) }
 }

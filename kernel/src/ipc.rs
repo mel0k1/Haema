@@ -1,5 +1,3 @@
-use alloc::collections::BTreeMap;
-
 use crate::sched;
 
 pub const WORDS: usize = 4;
@@ -10,6 +8,7 @@ pub struct Message {
 }
 
 const CAP: usize = 64;
+const MAX_BOXES: usize = 8;
 
 pub struct Mailbox {
     ring: [Option<Message>; CAP],
@@ -18,9 +17,9 @@ pub struct Mailbox {
 }
 
 impl Mailbox {
-    fn new() -> Mailbox {
+    const fn new() -> Mailbox {
         Mailbox {
-            ring: [None; CAP],
+            ring: [const { None }; CAP],
             head: 0,
             tail: 0,
         }
@@ -47,12 +46,12 @@ impl Mailbox {
 }
 
 pub struct Ipc {
-    boxes: BTreeMap<u64, Mailbox>,
+    boxes: [Option<Mailbox>; MAX_BOXES],
     next: u64,
 }
 
 static IPC: spin::Mutex<Ipc> = spin::Mutex::new(Ipc {
-    boxes: BTreeMap::new(),
+    boxes: [const { None }; MAX_BOXES],
     next: 1,
 });
 
@@ -60,13 +59,15 @@ pub fn create() -> u64 {
     let mut ipc = IPC.lock();
     let id = ipc.next;
     ipc.next += 1;
-    ipc.boxes.insert(id, Mailbox::new());
+    let i = (id - 1) as usize;
+    ipc.boxes[i] = Some(Mailbox::new());
     id
 }
 
 pub fn send(id: u64, msg: Message) -> bool {
     let mut ipc = IPC.lock();
-    let Some(b) = ipc.boxes.get_mut(&id) else {
+    let i = (id - 1) as usize;
+    let Some(b) = ipc.boxes[i].as_mut() else {
         return false;
     };
     if !b.push(msg) {
@@ -81,7 +82,8 @@ pub fn recv(id: u64) -> Message {
     loop {
         {
             let mut ipc = IPC.lock();
-            if let Some(b) = ipc.boxes.get_mut(&id) {
+            let i = (id - 1) as usize;
+            if let Some(b) = ipc.boxes[i].as_mut() {
                 if let Some(m) = b.pop() {
                     return m;
                 }

@@ -1,39 +1,80 @@
-use alloc::collections::{BTreeMap, VecDeque};
-use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::halt;
 use crate::log;
 use crate::mm;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Ready,
-    Running,
-    Blocked,
-}
+pub const QUANTUM: u64 = 10;
+
+static QUANTUM_LEFT: AtomicU64 = AtomicU64::new(QUANTUM);
+static BLOCK_REQ: AtomicU64 = AtomicU64::new(0);
+
+const STACK_PAGES: u64 = 16;
+const FRAME_SLOTS: usize = 22;
+const MAX_TASKS: usize = 8;
+const QUEUE_CAP: usize = 64;
 
 pub struct Task {
-    pub state: State,
+    pub state: u8,
     pub ctx: u64,
 }
 
-const STACK_PAGES: u64 = 16;
+const READY: u8 = 0;
+const RUNNING: u8 = 1;
+const BLOCKED: u8 = 2;
 
 pub struct Scheduler {
-    tasks: BTreeMap<u64, Task>,
-    queue: VecDeque<u64>,
-    waiting: BTreeMap<u64, VecDeque<u64>>,
-    current: Option<u64>,
+    tasks: [Option<Task>; MAX_TASKS],
+    queue: [u64; QUEUE_CAP],
+    qhead: usize,
+    qtail: usize,
+    wait_mbox: [u64; MAX_TASKS],
+    current: u64,
     next_id: u64,
 }
 
-static SCHED: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler {
-    tasks: BTreeMap::new(),
-    queue: VecDeque::new(),
-    waiting: BTreeMap::new(),
-    current: None,
-    next_id: 1,
-});
+impl Scheduler {
+    const fn new() -> Scheduler {
+        Scheduler {
+            tasks: [const { None }; MAX_TASKS],
+            queue: [0; QUEUE_CAP],
+            qhead: 0,
+            qtail: 0,
+            wait_mbox: [0; MAX_TASKS],
+            current: 0,
+            next_id: 1,
+        }
+    }
+
+    fn push(&mut self, id: u64) {
+        self.queue[self.qtail % QUEUE_CAP] = id;
+        self.qtail += 1;
+    }
+
+    fn pop(&mut self) -> Option<u64> {
+        if self.qhead == self.qtail {
+            return None;
+        }
+        let id = self.queue[self.qhead % QUEUE_CAP];
+        self.qhead += 1;
+        Some(id)
+    }
+
+    fn get(&mut self, id: u64) -> &mut Task {
+        let i = (id - 1) as usize;
+        match &mut self.tasks[i] {
+            Some(t) => t,
+            None => {
+                log::puts("sched: no task ");
+                log::dec64(id);
+                log::putc(b'\n');
+                halt();
+            }
+        }
+    }
+}
+
+static SCHED: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler::new());
 
 pub fn spawn(entry: fn() -> !) -> u64 {
     let mut s = SCHED.lock();
@@ -41,153 +82,156 @@ pub fn spawn(entry: fn() -> !) -> u64 {
     s.next_id += 1;
     let stack = mm::alloc_stack(STACK_PAGES);
     let top = stack + STACK_PAGES * 4096;
-    let ctx = unsafe { build_stack(top, entry) };
-    s.tasks.insert(
-        id,
-        Task {
-            state: State::Ready,
-            ctx,
-        },
-    );
-    s.queue.push_back(id);
+    let base = top - (FRAME_SLOTS as u64 * 8);
+    unsafe { build_frame(base, entry as usize as u64) };
+    let i = (id - 1) as usize;
+    s.tasks[i] = Some(Task {
+        state: READY,
+        ctx: base,
+    });
+    s.push(id);
     id
 }
 
-unsafe fn build_stack(top: u64, entry: fn() -> !) -> u64 {
-    let mut sp = top;
-    let mut put = |v: u64| {
-        sp -= 8;
-        unsafe { core::ptr::write(sp as *mut u64, v) };
-    };
-    put(entry as usize as u64);
-    put(task_trampoline as unsafe extern "C" fn() as usize as u64);
-    put(0);
-    put(0);
-    put(0);
-    put(0);
-    put(0);
-    put(0);
-    sp
+unsafe fn build_frame(base: u64, entry: u64) {
+    let p = base as *mut u64;
+    for i in 0..FRAME_SLOTS {
+        unsafe { core::ptr::write(p.add(i), 0u64) };
+    }
+    unsafe {
+        core::ptr::write(p.add(17), entry);
+        core::ptr::write(p.add(18), 0x08);
+        core::ptr::write(p.add(19), 0x202);
+        core::ptr::write(p.add(20), base);
+        core::ptr::write(p.add(21), 0);
+    }
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn task_trampoline() {
-    core::arch::naked_asm!(
-        "pop rbx",
-        "call rbx",
-    );
-}
-
-#[unsafe(naked)]
-unsafe extern "C" fn switch_to(prev: *mut u64, next: u64) {
-    core::arch::naked_asm!(
-        "push rbp",
-        "push rbx",
-        "push r12",
-        "push r13",
-        "push r14",
-        "push r15",
-        "mov [rdi], rsp",
-        "mov rsp, rsi",
-        "pop r15",
-        "pop r14",
-        "pop r13",
-        "pop r12",
-        "pop rbx",
-        "pop rbp",
-        "ret",
-    );
-}
-
-#[unsafe(naked)]
-unsafe extern "C" fn enter_task(ctx: u64) -> ! {
+unsafe extern "C" fn enter_first(ctx: u64) -> ! {
     core::arch::naked_asm!(
         "mov rsp, rdi",
+        "add rsp, 8",
         "pop r15",
         "pop r14",
         "pop r13",
         "pop r12",
-        "pop rbx",
+        "pop r11",
+        "pop r10",
+        "pop r9",
+        "pop r8",
         "pop rbp",
-        "ret",
+        "pop rdi",
+        "pop rsi",
+        "pop rdx",
+        "pop rcx",
+        "pop rbx",
+        "pop rax",
+        "add rsp, 8",
+        "iretq",
     );
 }
 
 pub fn dispatch() -> ! {
     let next = {
         let mut s = SCHED.lock();
-        let Some(id) = s.queue.pop_front() else {
+        let Some(id) = s.pop() else {
             log::puts("sched: nothing to dispatch\n");
             halt();
         };
-        s.tasks.get_mut(&id).unwrap().state = State::Running;
-        s.current = Some(id);
-        s.tasks.get(&id).unwrap().ctx
+        let next = {
+            let t = s.get(id);
+            t.state = RUNNING;
+            t.ctx
+        };
+        s.current = id;
+        next
     };
-    unsafe { enter_task(next) }
+    unsafe { enter_first(next) }
 }
 
 pub fn yield_now() {
-    let (prev, next) = {
-        let mut s = SCHED.lock();
-        let cur = s.current.take();
-        let Some(nid) = s.queue.pop_front() else {
-            if let Some(cid) = cur {
-                s.current = Some(cid);
-            }
-            return;
-        };
-        s.tasks.get_mut(&nid).unwrap().state = State::Running;
-        s.current = Some(nid);
-        if let Some(cid) = cur {
-            s.tasks.get_mut(&cid).unwrap().state = State::Ready;
-            s.queue.push_back(cid);
-        }
-        let nctx = s.tasks.get(&nid).unwrap().ctx;
-        let pctx = cur.map(|cid| &mut s.tasks.get_mut(&cid).unwrap().ctx as *mut u64);
-        (pctx, nctx)
-    };
-    match prev {
-        Some(p) => unsafe { switch_to(p, next) },
-        None => unsafe { enter_task(next) },
-    }
+    unsafe { core::arch::asm!("int 0x40", options(nomem, nostack)) };
 }
 
 pub fn block_on_mailbox(mbox: u64) {
-    let (prev, next) = {
-        let mut s = SCHED.lock();
-        let cur = s.current.take();
-        let Some(cid) = cur else {
-            log::puts("sched: no current task\n");
-            halt();
-        };
-        s.tasks.get_mut(&cid).unwrap().state = State::Blocked;
-        s.waiting.entry(mbox).or_default().push_back(cid);
-        let Some(nid) = s.queue.pop_front() else {
-            log::puts("sched: all tasks blocked\n");
-            halt();
-        };
-        s.tasks.get_mut(&nid).unwrap().state = State::Running;
-        s.current = Some(nid);
-        let nctx = s.tasks.get(&nid).unwrap().ctx;
-        let pctx = &mut s.tasks.get_mut(&cid).unwrap().ctx as *mut u64;
-        (pctx, nctx)
-    };
-    unsafe { switch_to(prev, next) };
+    BLOCK_REQ.store(mbox, Ordering::SeqCst);
+    unsafe { core::arch::asm!("int 0x40", options(nomem, nostack)) };
 }
 
 pub fn wake_mailbox(mbox: u64) {
     let mut s = SCHED.lock();
-    let woken: Vec<u64> = match s.waiting.get_mut(&mbox) {
-        Some(q) => q.drain(..).collect(),
-        None => Vec::new(),
-    };
-    for id in woken {
-        if let Some(t) = s.tasks.get_mut(&id) {
-            if t.state == State::Blocked {
-                t.state = State::Ready;
-                s.queue.push_back(id);
+    let mut i = 0usize;
+    while i < MAX_TASKS {
+        if s.wait_mbox[i] == mbox {
+            let id = (i + 1) as u64;
+            let t = s.get(id);
+            if t.state == BLOCKED {
+                t.state = READY;
+                s.push(id);
             }
         }
+        i += 1;
     }
+}
+
+fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
+    let cur = s.current;
+    if cur == 0 {
+        return 0;
+    }
+    if mbox != 0 {
+        let t = s.get(cur);
+        t.state = BLOCKED;
+        t.ctx = frame as usize as u64;
+        let i = (cur - 1) as usize;
+        s.wait_mbox[i] = mbox;
+    } else {
+        let t = s.get(cur);
+        t.state = READY;
+        t.ctx = frame as usize as u64;
+        s.push(cur);
+    }
+    let Some(nid) = s.pop() else {
+        if mbox != 0 {
+            log::puts("sched: all tasks blocked\n");
+            halt();
+        }
+        QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+        return 0;
+    };
+    if nid == cur {
+        s.push(cur);
+        QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+        return 0;
+    }
+    let next = {
+        let t = s.get(nid);
+        t.state = RUNNING;
+        t.ctx
+    };
+    s.current = nid;
+    QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+    next
+}
+
+pub fn yield_handler(frame: *mut u64) -> u64 {
+    let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
+    let mut s = SCHED.lock();
+    pick_next(&mut s, frame, mbox)
+}
+
+pub fn tick(frame: *mut u64) -> u64 {
+    let prev = QUANTUM_LEFT.fetch_sub(1, Ordering::Relaxed);
+    if prev > 1 {
+        return 0;
+    }
+    let mut s = match SCHED.try_lock() {
+        Some(g) => g,
+        None => {
+            QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+            return 0;
+        }
+    };
+    pick_next(&mut s, frame, 0)
 }

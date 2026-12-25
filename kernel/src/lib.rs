@@ -6,6 +6,7 @@ extern crate alloc;
 mod demo;
 mod handoff;
 mod ipc;
+mod irq;
 mod log;
 mod mem;
 mod mm;
@@ -69,5 +70,6 @@ pub extern "C" fn haema_main(h: *const Handoff) -> ! {
     log::putc(b'\n');
     mm::init(&info);
     mm::selftest();
+    irq::test_timer();
     demo::run();
 }

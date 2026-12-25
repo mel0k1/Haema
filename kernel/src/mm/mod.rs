@@ -31,26 +31,60 @@ pub fn init(info: &Handoff) {
 pub fn selftest() {
     let mut vm = VM.lock();
     let vm = vm.as_mut().unwrap();
+    let n0 = vm.frames.free_count();
     let a = vm.frames.alloc();
     let b = vm.frames.alloc();
     let c = vm.frames.alloc();
-    if let (Some(a), Some(b), Some(c)) = (a, b, c) {
-        vm.frames.free(b);
-        let b2 = vm.frames.alloc();
-        match b2 {
-            Some(n) if n == b => log::puts("mm: frame reuse ok\n"),
-            _ => log::puts("mm: frame reuse failed\n"),
+    let n1 = vm.frames.free_count();
+    match (a, b, c) {
+        (Some(a), Some(b), Some(c)) if a != b && b != c && n1 + 3 == n0 => {
+            vm.frames.free(a);
+            vm.frames.free(b);
+            vm.frames.free(c);
+            let n2 = vm.frames.free_count();
+            if n2 == n0 {
+                log::puts("mm: frame alloc free ok\n");
+            } else {
+                log::puts("mm: frame free accounting failed\n");
+            }
         }
-        vm.frames.free(a);
-        vm.frames.free(c);
+        _ => log::puts("mm: frame alloc failed\n"),
     }
     log::puts("mm: free frames ");
     log::dec64(vm.frames.free_count());
     log::putc(b'\n');
-    drop(vm);
+    let mut v = alloc::vec::Vec::new();
+    let mut dup = false;
+    for _ in 0..2000 {
+        match vm.frames.alloc() {
+            Some(f) => {
+                if v.contains(&f) {
+                    dup = true;
+                }
+                v.push(f);
+            }
+            None => {
+                dup = true;
+                break;
+            }
+        }
+    }
+    if dup {
+        log::puts("mm: bitmap dup\n");
+    } else {
+        log::puts("mm: bitmap unique ok\n");
+    }
+    for f in v.drain(..) {
+        vm.frames.free(f);
+    }
     let before = heap::used();
+    log::puts("mm: h1 ");
+    log::dec64(before as u64);
+    log::putc(b'\n');
     let p = heap::probe(core::alloc::Layout::from_size_align(4096, 16).unwrap());
+    log::puts("mm: h2\n");
     let after = heap::used();
+    log::puts("mm: h3\n");
     if !p.is_null() && after > before {
         heap::unprobe(p, core::alloc::Layout::from_size_align(4096, 16).unwrap());
         log::puts("mm: heap release ok\n");
@@ -70,4 +104,12 @@ pub fn alloc_stack(pages: u64) -> u64 {
             PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
         );
     base
+}
+
+pub fn map_mmio(va: u64, phys: u64) {
+    VM.lock().as_mut().unwrap().map_frame(
+        va,
+        phys,
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_CACHE,
+    );
 }

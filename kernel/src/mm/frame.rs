@@ -139,6 +139,49 @@ impl FrameAlloc {
     }
 }
 
+fn table_frame(e: u64) -> u64 {
+    e & 0x000f_ffff_ffff_f000
+}
+
+fn walk_level(table_phys: u64, hhdm: u64, leaf_ok: bool) {
+    mark_used(table_phys);
+    let t = (table_phys + hhdm) as *const u64;
+    for i in 0..512usize {
+        let e = unsafe { core::ptr::read(t.add(i)) };
+        if e & 1 == 0 {
+            continue;
+        }
+        if e & 0x80 != 0 {
+            continue;
+        }
+        let next = table_frame(e);
+        if next == 0 {
+            continue;
+        }
+        if leaf_ok {
+            mark_used(next);
+        } else {
+            walk_level(next, hhdm, true);
+        }
+    }
+}
+
+pub fn reserve_tables(cr3: u64, hhdm: u64) {
+    let l4 = (cr3 + hhdm) as *const u64;
+    mark_used(cr3);
+    for i in 0..512usize {
+        let e = unsafe { core::ptr::read(l4.add(i)) };
+        if e & 1 == 0 {
+            continue;
+        }
+        let l3 = table_frame(e);
+        if l3 == 0 {
+            continue;
+        }
+        walk_level(l3, hhdm, false);
+    }
+}
+
 unsafe impl FrameAllocator<Size4KiB> for FrameAlloc {
     fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
         self.alloc()

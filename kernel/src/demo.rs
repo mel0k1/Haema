@@ -1,12 +1,14 @@
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::halt;
 use crate::ipc::{self, Message};
+use crate::irq;
 use crate::log;
 use crate::sched;
 
 static MBOX: AtomicU64 = AtomicU64::new(0);
 static GOT: AtomicU64 = AtomicU64::new(0);
+static PREEMPT: AtomicBool = AtomicBool::new(false);
 const TOTAL: u64 = 8;
 
 pub fn run() -> ! {
@@ -14,8 +16,35 @@ pub fn run() -> ! {
     MBOX.store(mb, Ordering::Relaxed);
     sched::spawn(consumer);
     sched::spawn(producer);
+    sched::spawn(spinner);
     log::puts("demo: dispatching tasks\n");
     sched::dispatch();
+}
+
+fn spinner() -> ! {
+    let start = irq::TICKS.load(Ordering::Relaxed);
+    log::puts("spinner wait ");
+    log::dec64(start);
+    log::putc(b'\n');
+    let mut spins: u64 = 0;
+    loop {
+        let now = irq::TICKS.load(Ordering::Relaxed);
+        if now != start {
+            PREEMPT.store(true, Ordering::Relaxed);
+            log::puts("preempt ok\n");
+            loop {
+                sched::yield_now();
+            }
+        }
+        spins += 1;
+        if spins == 400_000_000 {
+            log::puts("spinner alive ticks=");
+            log::dec64(now);
+            log::putc(b'\n');
+            spins = 0;
+        }
+        core::hint::spin_loop();
+    }
 }
 
 fn producer() -> ! {
@@ -51,7 +80,16 @@ fn consumer() -> ! {
         log::dec64(m.words[1]);
         log::putc(b'\n');
         if n == TOTAL {
-            log::puts("demo complete\n");
+            let mut guard = 0u64;
+            while !PREEMPT.load(Ordering::Relaxed) && guard < 400_000_000 {
+                guard += 1;
+                core::hint::spin_loop();
+            }
+            if PREEMPT.load(Ordering::Relaxed) {
+                log::puts("demo complete\n");
+            } else {
+                log::puts("demo complete without preempt\n");
+            }
             halt();
         }
         sched::yield_now();

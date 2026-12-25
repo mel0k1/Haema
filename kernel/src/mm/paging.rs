@@ -4,7 +4,7 @@ use x86_64::structures::paging::{
 };
 use x86_64::{PhysAddr, VirtAddr};
 
-use super::frame::FrameAlloc;
+use super::frame::{self, FrameAlloc};
 use crate::handoff::Handoff;
 
 pub struct Vm {
@@ -20,6 +20,7 @@ pub fn init(info: &Handoff) -> Vm {
         unsafe { &mut *((l4_phys + hhdm) as *mut PageTable) };
     let mapper = unsafe { OffsetPageTable::new(l4, VirtAddr::new(hhdm)) };
     let frames = FrameAlloc::new(info);
+    frame::reserve_tables(l4_phys, hhdm);
     Vm { mapper, frames }
 }
 
@@ -35,5 +36,13 @@ impl Vm {
                 .expect("map_to failed")
                 .flush();
         }
+    }
+
+    pub fn map_frame(&mut self, va: u64, phys: u64, flags: PageTableFlags) {
+        let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(va));
+        let frame = PhysFrame::containing_address(PhysAddr::new(phys));
+        unsafe { self.mapper.map_to(page, frame, flags, &mut self.frames) }
+            .expect("map_frame failed")
+            .flush();
     }
 }
