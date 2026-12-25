@@ -124,6 +124,9 @@ pub fn dispatch() -> ! {
         s.current = Some(id);
         s.tasks.get(&id).unwrap().ctx
     };
+    log::puts("sched: dispatch ctx ");
+    log::hex64(next);
+    log::putc(b'\n');
     unsafe { enter_task(next as *const u64) }
 }
 
