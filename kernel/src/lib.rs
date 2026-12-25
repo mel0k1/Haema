@@ -44,6 +44,11 @@ fn panic(info: &PanicInfo) -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_main(h: *const Handoff) -> ! {
+    let mut sp: u64 = 0;
+    unsafe { core::arch::asm!("mov {}, rsp", out(reg) sp) };
+    log::puts("rsp0=0x");
+    log::hex64(sp);
+    log::putc(b'\n');
     let info = unsafe { Handoff::read(h) };
     log::puts("Haema kernel online\n");
     log::puts("hhdm=0x");
