@@ -59,9 +59,10 @@ unsafe fn build_stack(top: u64, entry: fn() -> !) -> u64 {
         sp -= 8;
         unsafe { core::ptr::write(sp as *mut u64, v) };
     };
+    put(entry as usize as u64);
     put(task_trampoline as unsafe extern "C" fn() as usize as u64);
     put(0);
-    put(entry as usize as u64);
+    put(0);
     put(0);
     put(0);
     put(0);
