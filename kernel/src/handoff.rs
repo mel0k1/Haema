@@ -11,6 +11,8 @@ pub struct Handoff {
     fb_bpp: u64,
     memmap_ptr: u64,
     memmap_len: u64,
+    modules_ptr: u64,
+    modules_len: u64,
 }
 
 #[repr(C)]
@@ -19,6 +21,13 @@ pub struct MemmapEntry {
     pub base: u64,
     pub length: u64,
     pub kind: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ModuleInfo {
+    pub addr: u64,
+    pub size: u64,
 }
 
 pub const MEMMAP_USABLE: u64 = 0;
@@ -58,6 +67,21 @@ impl Handoff {
 
     pub fn memmap_len(&self) -> u64 {
         self.memmap_len
+    }
+
+    pub fn modules_len(&self) -> u64 {
+        self.modules_len
+    }
+
+    pub fn modules_ptr_value(&self) -> u64 {
+        self.modules_ptr
+    }
+
+    pub fn module(&self, i: usize) -> ModuleInfo {
+        unsafe {
+            let p = self.modules_ptr as *const ModuleInfo;
+            core::ptr::read(p.add(i))
+        }
     }
 
     pub fn entry(&self, i: usize) -> MemmapEntry {

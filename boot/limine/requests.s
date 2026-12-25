@@ -30,5 +30,10 @@ limine.stack_request:
 .quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x224ef0460a8e8926, 0xe1cb0fc25f46ea3d
 .quad 0, 0, 65536
 
+.align 8
+limine.module_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x3e7e279702be32af, 0xca1c4f3bd1280cee
+.quad 0, 0
+
 .section .limine_requests_end, "a"
 .quad 0xadc0e0531bb10d03, 0x9572709f31764c62

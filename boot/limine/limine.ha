@@ -63,6 +63,27 @@ type addr_response = struct {
 @symbol("limine.fb_request") const fb_request: request;
 @symbol("limine.kaddr_request") const kaddr_request: request;
 @symbol("limine.stack_request") const stack_request: request;
+@symbol("limine.module_request") const module_request: request;
+
+type limine_file = struct {
+        revision: u64,
+        address: nullable *opaque,
+        fsize: u64,
+        path: nullable *u8,
+};
+
+type module_response = struct {
+        revision: u64,
+        module_count: u64,
+        modules: nullable *[*]*limine_file,
+};
+
+export type mod_info = struct {
+        addr: uintptr,
+        sz: u64,
+};
+
+let mod_table: [4]mod_info = [mod_info { addr = 0, sz = 0 }...];
 
 fn die(msg: str) never = {
         arch::puts(msg);
@@ -111,6 +132,25 @@ export fn collect() handoff::info = {
                 die("limine: no framebuffer present");
         };
         const screen = (fb.framebuffers as *[*]*framebuffer)[0];
+        let nmods = 0u64;
+        match (response(&module_request)) {
+        case void =>
+                void;
+        case let p: *opaque =>
+                const mres = p: *module_response;
+                if (mres.modules is null) {
+                        die("limine: module response without modules");
+                };
+                const arr = (mres.modules as *[*]*limine_file);
+                for (let i = 0u64; i < mres.module_count && nmods < len(mod_table): u64; i += 1) {
+                        const f = arr[i];
+                        mod_table[nmods] = mod_info {
+                                addr = f.address: uintptr,
+                                sz = f.fsize,
+                        };
+                        nmods += 1;
+                };
+        };
         const info = handoff::info {
                 hhdm_offset = hh,
                 kernel_phys = ka.physical_base,
@@ -122,6 +162,8 @@ export fn collect() handoff::info = {
                 fb_bpp = screen.bpp: u64,
                 memmap_ptr = (mm.entries as *[*]*memmap_entry): uintptr,
                 memmap_len = mm.entry_count,
+                modules_ptr = &mod_table: uintptr,
+                modules_len = nmods,
         };
         return info;
 };

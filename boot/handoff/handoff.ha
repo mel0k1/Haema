@@ -9,6 +9,8 @@ export type info = struct {
 	fb_bpp: u64,
 	memmap_ptr: uintptr,
 	memmap_len: u64,
+	modules_ptr: uintptr,
+	modules_len: u64,
 };
 
 @symbol("haema_main") fn haema_main(h: *info) never;
