@@ -79,7 +79,7 @@ unsafe extern "C" fn task_trampoline() {
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn switch_to(prev: *mut u64, next: *const u64) {
+unsafe extern "C" fn switch_to(prev: *mut u64, next: u64) {
     core::arch::naked_asm!(
         "push rbp",
         "push rbx",
@@ -88,7 +88,7 @@ unsafe extern "C" fn switch_to(prev: *mut u64, next: *const u64) {
         "push r14",
         "push r15",
         "mov [rdi], rsp",
-        "mov rsp, [rsi]",
+        "mov rsp, rsi",
         "pop r15",
         "pop r14",
         "pop r13",
@@ -100,9 +100,9 @@ unsafe extern "C" fn switch_to(prev: *mut u64, next: *const u64) {
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn enter_task(ctx: *const u64) -> ! {
+unsafe extern "C" fn enter_task(ctx: u64) -> ! {
     core::arch::naked_asm!(
-        "mov rsp, [rdi]",
+        "mov rsp, rdi",
         "pop r15",
         "pop r14",
         "pop r13",
@@ -127,7 +127,7 @@ pub fn dispatch() -> ! {
     log::puts("sched: dispatch ctx ");
     log::hex64(next);
     log::putc(b'\n');
-    unsafe { enter_task(next as *const u64) }
+    unsafe { enter_task(next) }
 }
 
 pub fn yield_now() {
@@ -151,8 +151,8 @@ pub fn yield_now() {
         (pctx, nctx)
     };
     match prev {
-        Some(p) => unsafe { switch_to(p, next as *const u64) },
-        None => unsafe { enter_task(next as *const u64) },
+        Some(p) => unsafe { switch_to(p, next) },
+        None => unsafe { enter_task(next) },
     }
 }
 
@@ -176,7 +176,7 @@ pub fn block_on_mailbox(mbox: u64) {
         let pctx = &mut s.tasks.get_mut(&cid).unwrap().ctx as *mut u64;
         (pctx, nctx)
     };
-    unsafe { switch_to(prev, next as *const u64) };
+    unsafe { switch_to(prev, next) };
 }
 
 pub fn wake_mailbox(mbox: u64) {
