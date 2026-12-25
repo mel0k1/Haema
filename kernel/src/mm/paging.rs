@@ -28,7 +28,16 @@ impl Vm {
         for i in 0..pages {
             let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(base + i * 4096));
             let frame = match self.frames.alloc() {
-                Some(a) => PhysFrame::containing_address(PhysAddr::new(a)),
+                Some(a) => {
+                    if i < 8 {
+                        crate::log::puts("fr ");
+                        crate::log::hex64(i);
+                        crate::log::putc(b' ');
+                        crate::log::hex64(a);
+                        crate::log::putc(b'\n');
+                    }
+                    PhysFrame::containing_address(PhysAddr::new(a))
+                }
                 None => panic!("out of frames"),
             };
             unsafe { self.mapper.map_to(page, frame, flags, &mut self.frames) }

@@ -122,20 +122,19 @@ isr_stub 31
 .section .text.arch.idt_common, "ax"
 .global arch.idt_common
 arch.idt_common:
-        movq (%rsp), %r8
-        movq 8(%rsp), %r9
-        movq 16(%rsp), %rdi
+        movq (%rsp), %rdi
+        movq 8(%rsp), %r8
+        movq 16(%rsp), %r9
         movq 24(%rsp), %rcx
         movq 32(%rsp), %rdx
+        movq 56(%rsp), %rax
+        pushq %rax
         xorl %esi, %esi
         cmpq $14, %rdi
         jne 1f
         movq %cr2, %rsi
 1:
         call arch.fault
-1:
-        hlt
-        jmp 1b
 
 .section .rodata.arch.isr_stub_table, "a"
 .global arch.isr_stub_table
