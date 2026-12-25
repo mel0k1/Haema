@@ -1,0 +1,17 @@
+[package]
+name = "haema-kernel"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "haema_kernel"
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[dependencies]
+x86_64 = { version = "0.15", default-features = false, features = ["instructions"] }
+spin = "0.10"
