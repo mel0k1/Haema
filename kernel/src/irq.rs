@@ -5,8 +5,6 @@ use crate::mm;
 use crate::sched;
 
 unsafe extern "C" {
-    #[link_name = "arch.out8"]
-    fn out8(port: u16, val: u8);
     #[link_name = "arch.in8"]
     fn in8(port: u16) -> u8;
 }
@@ -14,8 +12,10 @@ unsafe extern "C" {
 pub static TICKS: AtomicU64 = AtomicU64::new(0);
 
 static LAPIC: AtomicPtr<u32> = AtomicPtr::new(core::ptr::null_mut());
+static IOAPIC: AtomicPtr<u32> = AtomicPtr::new(core::ptr::null_mut());
 
 const LAPIC_VA: u64 = 0xffff_c000_0000_0000;
+const IOAPIC_VA: u64 = 0xffff_c000_0000_1000;
 const MSR_APIC_BASE: u32 = 0x1b;
 
 fn rdmsr(msr: u32) -> u64 {
@@ -33,16 +33,51 @@ fn rdmsr(msr: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
 
-pub fn virtual_wire() {
+fn ioapic_write(reg: u32, val: u32) {
+    let base = IOAPIC.load(Ordering::Relaxed);
+    if base.is_null() {
+        return;
+    }
+    unsafe {
+        base.add(0).write_volatile(reg);
+        base.add(4).write_volatile(val);
+    }
+}
+
+fn ioapic_read(reg: u32) -> u32 {
+    let base = IOAPIC.load(Ordering::Relaxed);
+    if base.is_null() {
+        return 0;
+    }
+    unsafe {
+        base.add(0).write_volatile(reg);
+        base.add(4).read_volatile()
+    }
+}
+
+fn route(gsi: u32, vec: u32) {
+    ioapic_write(0x10 + 2 * gsi, vec);
+    ioapic_write(0x11 + 2 * gsi, 0);
+}
+
+pub fn apic_init() {
     let base = rdmsr(MSR_APIC_BASE) & 0xffff_f000;
     mm::map_mmio(LAPIC_VA, base);
+    mm::map_mmio(IOAPIC_VA, 0xfec00000);
     let lapic = LAPIC_VA as *mut u32;
     unsafe {
-        lapic.add(0x3c).write_volatile(0x1ff);
+        lapic.add(0x3c).write_volatile(0x100 | 0x3f);
         lapic.add(0xc8).write_volatile(0x10000);
-        lapic.add(0xd4).write_volatile(0x700);
+        lapic.add(0xd4).write_volatile(0x10000);
     }
     LAPIC.store(lapic, Ordering::Relaxed);
+    IOAPIC.store(IOAPIC_VA as *mut u32, Ordering::Relaxed);
+    let ver = ioapic_read(1);
+    log::puts("apic: ioapic version ");
+    log::hex64(ver as u64);
+    log::putc(b'\n');
+    route(2, TIMER as u32);
+    route(1, KEYBOARD as u32);
 }
 
 fn lapic_eoi() {
@@ -53,7 +88,7 @@ fn lapic_eoi() {
 }
 
 pub fn test_timer() {
-    virtual_wire();
+    apic_init();
     unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
     let mut spins: u64 = 0;
     while TICKS.load(Ordering::Relaxed) < 5 && spins < 800_000_000 {
@@ -69,8 +104,6 @@ pub fn test_timer() {
 const TIMER: u64 = 32;
 const KEYBOARD: u64 = 33;
 const YIELD: u64 = 64;
-const PIC_CMD: u16 = 0x20;
-const PIC_CMD2: u16 = 0xa0;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
@@ -79,23 +112,17 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
         TIMER => {
             TICKS.fetch_add(1, Ordering::Relaxed);
             lapic_eoi();
-            unsafe { out8(PIC_CMD, 0x20) };
             sched::tick(frame)
         }
         KEYBOARD => {
             lapic_eoi();
             let code = unsafe { in8(0x60) };
-            unsafe { out8(PIC_CMD, 0x20) };
             keyboard(code);
             0
         }
         YIELD => sched::yield_handler(frame),
         _ => {
             lapic_eoi();
-            if vector >= 40 {
-                unsafe { out8(PIC_CMD2, 0x20) };
-            }
-            unsafe { out8(PIC_CMD, 0x20) };
             0
         }
     }
