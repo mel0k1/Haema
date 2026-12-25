@@ -81,7 +81,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: install blood toolchain
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          for i in 1 2 3 4 5; do curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && break; sleep 15; done
+          test -f install.sh
           sh install.sh --root "$HOME/.blood-root"
           echo "$HOME/.blood-root/bin" >> $GITHUB_PATH
       - run: blood check

@@ -13,33 +13,33 @@ QEMU ?= qemu-system-x86_64
 all: iso
 
 kernel:
-	@test -f $(KERNEL_A) || (cd kernel && $(CARGO) build --release --target $(TARGET))
-	@mkdir -p $(BUILD)
-	@test -f $(KERNEL_A) || cp kernel/target/$(TARGET)/release/libhaema_kernel.a $(KERNEL_A)
+        @test -f $(KERNEL_A) || (cd kernel && $(CARGO) build --release --target $(TARGET))
+        @mkdir -p $(BUILD)
+        @test -f $(KERNEL_A) || cp kernel/target/$(TARGET)/release/libhaema_kernel.a $(KERNEL_A)
 
 boot: kernel
-	@cp $(KERNEL_A) boot/libhaema_kernel.a
-	@rm -rf boot/kobjs boot/kobjs.sc
-	@mkdir -p boot/kobjs
-	@cd boot/kobjs && ar x ../libhaema_kernel.a
-	@cd boot && for o in kobjs/*.o; do echo "INPUT($$PWD/$$o)" >> kobjs.sc; done
-	@cd boot && HAREPATH=. hare build -F -R -o ../$(ELF) main.ha
+        @cp $(KERNEL_A) boot/libhaema_kernel.a
+        @rm -rf boot/kobjs boot/kobjs.sc
+        @mkdir -p boot/kobjs
+        @cd boot/kobjs && ar x ../libhaema_kernel.a
+        @cd boot && for o in kobjs/*.o; do echo "INPUT($$PWD/$$o)" >> kobjs.sc; done
+        @cd boot && HAREPATH=. hare build -F -R -o ../$(ELF) main.ha
 
 iso: boot
-	@mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root
-	@test -f $(LIMINE_DIR)/limine-binary/limine-bios.sys || curl -sL https://github.com/Limine-Bootloader/Limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz | tar -xz -C $(LIMINE_DIR)
-	@test -f $(LIMINE_DIR)/limine || cc -O2 -o $(LIMINE_DIR)/limine $(LIMINE_DIR)/limine-binary/limine.c
-	@cp $(ELF) $(BUILD)/iso-root/boot/kernel
-	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
-	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
-	@cp $(LIMINE_DIR)/limine-binary/limine-bios-cd.bin $(BUILD)/iso-root/
-	@cp $(LIMINE_DIR)/limine-binary/limine-uefi-cd.bin $(BUILD)/iso-root/
-	@xorriso -as mkisofs -b limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(BUILD)/iso-root -o $(ISO)
-	@$(LIMINE_DIR)/limine bios-install $(ISO)
+        @mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root/boot
+        @test -f $(LIMINE_DIR)/limine-binary/limine-bios.sys || curl -sL https://github.com/Limine-Bootloader/Limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz | tar -xz -C $(LIMINE_DIR)
+        @test -f $(LIMINE_DIR)/limine || cc -O2 -o $(LIMINE_DIR)/limine $(LIMINE_DIR)/limine-binary/limine.c
+        @cp $(ELF) $(BUILD)/iso-root/boot/kernel
+        @cp limine.conf $(BUILD)/iso-root/boot/limine.conf
+        @cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
+        @cp $(LIMINE_DIR)/limine-binary/limine-bios-cd.bin $(BUILD)/iso-root/
+        @cp $(LIMINE_DIR)/limine-binary/limine-uefi-cd.bin $(BUILD)/iso-root/
+        @xorriso -as mkisofs -b limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(BUILD)/iso-root -o $(ISO)
+        @$(LIMINE_DIR)/limine bios-install $(ISO)
 
 run: iso
-	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -display none -serial stdio
+        $(QEMU) -M q35 -m 512M -cdrom $(ISO) -display none -serial stdio
 
 clean:
-	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target
+        rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target
 
