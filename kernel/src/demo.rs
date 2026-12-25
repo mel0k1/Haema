@@ -19,7 +19,6 @@ pub fn run() -> ! {
 }
 
 fn producer() -> ! {
-    log::puts("producer online\n");
     let mb = MBOX.load(Ordering::Relaxed);
     let mut i = 0u64;
     while i < TOTAL {
@@ -42,7 +41,6 @@ fn producer() -> ! {
 }
 
 fn consumer() -> ! {
-    log::puts("consumer online\n");
     let mb = MBOX.load(Ordering::Relaxed);
     loop {
         let m = ipc::recv(mb);
