@@ -115,6 +115,7 @@ jobs:
         working-directory: wasm/jguest
       - name: host-check both guests under wasmi
         run: |
+          rustup target add wasm32-unknown-unknown
           cargo build -q --release --target wasm32-unknown-unknown --manifest-path ../journal/Cargo.toml
           cargo run -q --release -- ../jguest/build/journal-blood.wasm
           cargo run -q --release -- ../journal/target/wasm32-unknown-unknown/release/journal.wasm
