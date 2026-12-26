@@ -1,0 +1,1 @@
+Package { name: "klogd", caps: [.Clock, .Env, .Fs, .Stdio], test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio], deps: [Dep { name: "protocol", source: .Path { path: "../protocol" } }, Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }] }

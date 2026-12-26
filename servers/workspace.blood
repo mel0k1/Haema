@@ -1,1 +1,1 @@
-Workspace { members: ["protocol", "vfs", "netd", "devd"] }
+Workspace { members: ["protocol", "vfs", "netd", "devd", "klogd"] }

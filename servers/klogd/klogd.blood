@@ -1,0 +1,303 @@
+/// klogd: journal pipeline for the kernel ring. Kernel lines arrive as text
+/// (S_KLOG_READ batches drained from the Rust ring); klogd parses them into
+/// structured entries, keeps the tail in pkg/log's bounded Ring and
+/// batch-flushes the journal into bsqlite — one transaction per batch,
+/// seq-idempotent across restarts. The linear `bsqlite.Database` stays
+/// caller-owned: prepare/flush take it and hand it back.
+namespace haema.klogd
+
+/// One parsed kernel line. `seq` continues the kernel ring numbering, so a
+/// restart resumes without duplicates or gaps.
+@derive(Eq, Show)
+pub struct Entry {
+    pub seq: u64,
+    pub ts_ns: u64,
+    pub level: std.log.Level,
+    pub source: str,
+    pub msg: str,
+}
+
+/// Rows written per flush transaction.
+pub const BATCH: u64 = 32
+
+/// Parses one kernel serial line. The source is the token before the first
+/// ':' (or "kernel"); lines mentioning fault/panic/error map to .Error, warn
+/// lines to .Warn, everything else stays .Info.
+pub fn parse_line(line: str, seq: u64, ts_ns: u64) -> Entry {
+    let n: u64 = line.len()
+    let colon: u64 = std.text.find_byte_in(line, 0, n, ':')
+    let source: str = if colon < n {
+        line[0..colon].trim()
+    } else {
+        "kernel"
+    }
+    let rest: str = if colon < n {
+        line[colon + 1..n].trim()
+    } else {
+        line.trim()
+    }
+    let level: std.log.Level = if has_any(rest, "fault", "panic", "error") {
+        .Error
+    } else if has_any(rest, "warn", "resets", "drop") {
+        .Warn
+    } else {
+        .Info
+    }
+    Entry { seq, ts_ns, level, source, msg: rest }
+}
+
+/// Emits a parsed entry at its level so the active `std.Log` sink —
+/// typically pkg/log's `Ring` — captures it with the source field attached.
+pub fn emit_line(e: Entry) needs { std.Log } {
+    let fields = [std.log.Field.Str("src", e.source)]
+    match e.level {
+        .Trace => std.Log.trace(e.msg, fields)
+        .Debug => std.Log.debug(e.msg, fields)
+        .Info => std.Log.info(e.msg, fields)
+        .Warn => std.Log.warn(e.msg, fields)
+        .Error => std.Log.error(e.msg, fields)
+    }
+}
+
+/// Maps drained ring records into entries, continuing the kernel sequence
+/// from `next_seq`. The source comes from the "src" field when present.
+pub fn collect(buf: log.Ring.Buffer, next_seq: u64) -> Vec<Entry> {
+    let snap: Vec<log.OwnedRecord> = buf.snapshot()
+    let out: Vec<Entry> = []
+    let seq: u64 = next_seq
+    for i in 0..snap.len() {
+        let rec = snap[i]
+        let source: str = "kernel"
+        for f in 0..rec.fields.len() {
+            if rec.fields[f].key == "src" {
+                if rec.fields[f].value is .Str(s) {
+                    source = s.clone()
+                }
+            }
+        }
+        out.push(Entry { seq: seq + i, ts_ns: rec.ts_ns.to_u64(), level: rec.level, source, msg: rec.msg.clone() })
+    }
+    out
+}
+
+/// Journal bookkeeping: bounded pending batch, one transaction per flush,
+/// seq-idempotent rows so a restart re-flushes nothing twice. The linear
+/// database handle stays with the caller and is passed to prepare/flush.
+pub struct Journal {
+    priv pending: Vec<Entry>,
+    priv batch: u64,
+    priv flushed: u64,
+    priv last_seq: u64,
+}
+
+/// Empty journal with the default batch size.
+pub fn Journal.new() -> Journal {
+    Journal { pending: [], batch: BATCH, flushed: 0, last_seq: 0 }
+}
+
+/// Creates the journal schema on `db` and resumes the sequence from the
+/// persisted `last_seq` marker. Returns the database back unchanged.
+pub fn Journal.prepare(mut j: Journal, mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { haema.protocol.Err } {
+    try {
+        let _ = db.exec(
+            "CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL UNIQUE, ts_ns INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL)",
+        )?
+        let _ = db.exec("CREATE TABLE IF NOT EXISTS journal_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")?
+        ()
+    } catch { _ => fail .Io }
+    let last: i64 = try {
+        let rs = db.returning_params(
+            "SELECT value FROM journal_meta WHERE key = ?",
+            [bsqlite.OwnedVal.text("last_seq")],
+        )?
+        if rs.rows.len() == 0 {
+            0
+        } else {
+            match rs.rows[0].vals[0].as_i64() {
+                .Some(v) => v
+                .None => 0
+            }
+        }
+    } catch { _ => 0 }
+    j.last_seq = if last > 0 { last.to_u64() } else { 0 }
+}
+
+/// Appends entries to the pending batch.
+pub fn Journal.ingest(mut j: Journal, entries: Vec<Entry>) -> () {
+    for i in 0..entries.len() {
+        j.pending.push(entries[i].clone())
+    }
+}
+
+/// Flushes up to one batch of pending entries in a single transaction.
+/// Returns the database back to the caller.
+pub fn Journal.flush(mut j: Journal, mut db: bsqlite.Database) -> () needs { std.sys.Fs } fails { haema.protocol.Err } {
+    let take: u64 = if j.pending.len() < j.batch { j.pending.len() } else { j.batch }
+    if take == 0 {
+        return
+    }
+    let rows: Vec<Entry> = []
+    for i in 0..take {
+        rows.push(j.pending[i].clone())
+    }
+    let max_seq: u64 = j.last_seq
+    for i in 0..rows.len() {
+        if rows[i].seq > max_seq {
+            max_seq = rows[i].seq
+        }
+    }
+    try {
+        db.transaction(|mut tx: bsqlite.Database| -> () {
+            for i in 0..rows.len() {
+                let params = [
+                    bsqlite.OwnedVal.Int(rows[i].seq.to_i64()),
+                    bsqlite.OwnedVal.Int(rows[i].ts_ns.to_i64()),
+                    bsqlite.OwnedVal.text(rows[i].level.as_str()),
+                    bsqlite.OwnedVal.text(rows[i].source),
+                    bsqlite.OwnedVal.text(rows[i].msg),
+                ]
+                let _ = tx.exec_params(
+                    "INSERT OR IGNORE INTO journal(seq, ts_ns, level, source, message) VALUES(?, ?, ?, ?, ?)",
+                    params,
+                )?
+            }
+            let _ = tx.exec_params(
+                "INSERT OR REPLACE INTO journal_meta(key, value) VALUES('last_seq', ?)",
+                [bsqlite.OwnedVal.Int(max_seq.to_i64())],
+            )?
+            ()
+        })?
+    } catch { _ => fail .Io }
+    j.flushed += rows.len()
+    j.last_seq = max_seq
+    j.pending = j.pending[take..j.pending.len()].to_vec()
+}
+
+/// Entries waiting for the next flush.
+pub fn Journal.pending(j: Journal) -> u64 {
+    j.pending.len()
+}
+
+/// Rows written so far (successful inserts only).
+pub fn Journal.flushed(j: Journal) -> u64 {
+    j.flushed
+}
+
+/// Highest sequence number persisted (re-read from the meta table on prepare).
+pub fn Journal.last_seq(j: Journal) -> u64 {
+    j.last_seq
+}
+
+priv fn has_any(s: str, a: str, b: str, c: str) -> bool {
+    (std.text.find_sub_in(s, 0, s.len(), a) is .Some)
+        || (std.text.find_sub_in(s, 0, s.len(), b) is .Some)
+        || (std.text.find_sub_in(s, 0, s.len(), c) is .Some)
+}
+
+test "parse kernel line" {
+    let e = parse_line("vfsd: ramfs up, serving /etc/motd", 7, 1000)
+    assert e.seq == 7 && e.source == "vfsd" && e.msg == "ramfs up, serving /etc/motd"
+    assert e.level is .Info
+
+    let f = parse_line("cpu fault 0x0d err 0x38", 8, 2000)
+    assert f.source == "kernel" && f.level is .Error
+
+    let w = parse_line("bitmap: warn low frames", 9, 3000)
+    assert w.source == "bitmap" && w.level is .Warn
+}
+
+test "collect maps ring records with src field" {
+    let buf = log.Ring.Buffer.new(16)
+    defer buf.close()
+    provide { std.sys.Clock.Fixed, std.Log.Null, log.Ring(buf) } {
+        emit_line(parse_line("vfsd: ramfs up", 0, 0))
+        emit_line(parse_line("cpu fault err", 0, 0))
+    }
+    let entries = collect(buf, 41)
+    assert entries.len() == 2
+    assert entries[0].seq == 41 && entries[0].source == "vfsd" && entries[0].level is .Info
+    assert entries[1].seq == 42 && entries[1].ts_ns == entries[0].ts_ns
+    assert entries[1].level is .Error
+}
+
+test "journal batch flush writes rows and advances last_seq" {
+    provide { std.sys.MemFs } {
+    let db = bsqlite.Database.open_writer("/journal.db", "")?
+    defer bsqlite.Database.close(move db)
+    let j = Journal.new()
+    j.prepare(mut db)?
+
+    let entries: Vec<Entry> = []
+    let seq: u64 = 1
+    for i in 0..40 {
+        entries.push(parse_line("vfsd: line ${i}", seq + i, 1000 + i))
+    }
+    j.ingest(entries)
+    assert j.pending() == 40
+    j.flush(mut db)?
+    assert j.pending() == 8 && j.flushed() == 32 && j.last_seq() == 32
+    j.flush(mut db)?
+    assert j.pending() == 0 && j.flushed() == 40 && j.last_seq() == 40
+
+    let rs = (try db.returning("SELECT COUNT(*) FROM journal"))?
+    assert rs.rows[0].vals[0].as_i64() is .Some(40)
+    }
+}
+
+test "journal resumes sequence after reopen" {
+    provide { std.sys.MemFs } {
+    let path = "/journal.db"
+
+    let entries: Vec<Entry> = []
+    let seq: u64 = 1
+    for i in 0..20 {
+        entries.push(parse_line("kernel: boot line ${i}", seq + i, i))
+    }
+    let first_flushed: u64 = 0
+    {
+        let db = bsqlite.Database.open_writer(path, "")?
+        defer bsqlite.Database.close(move db)
+        let j = Journal.new()
+        j.prepare(mut db)?
+        j.ingest(entries)
+        j.flush(mut db)?
+        first_flushed = j.flushed()
+    }
+
+    let db2 = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db2)
+    let j2 = Journal.new()
+    j2.prepare(mut db2)?
+    assert j2.last_seq() == 20
+    let more: Vec<Entry> = []
+    let s: u64 = 15
+    for i in 0..10 {
+        more.push(parse_line("kernel: replay ${i}", s + i, 100 + i))
+    }
+    j2.ingest(more)
+    j2.flush(mut db2)?
+    assert j2.last_seq() == 24
+    assert j2.flushed() == 10
+    let rs = (try db2.returning("SELECT COUNT(*) FROM journal"))?
+    assert rs.rows[0].vals[0].as_i64() is .Some(24)
+    }
+}
+
+test "partial batch stays pending until flush" {
+    provide { std.sys.MemFs } {
+    let db = bsqlite.Database.open_writer("/journal.db", "")?
+    defer bsqlite.Database.close(move db)
+    let j = Journal.new()
+    j.prepare(mut db)?
+    let entries: Vec<Entry> = []
+    for i in 0..5 {
+        entries.push(parse_line("klogd: tick ${i}", i + 1, i))
+    }
+    j.ingest(entries)
+    assert j.pending() == 5 && j.flushed() == 0
+    let rs = (try db.returning("SELECT COUNT(*) FROM journal"))?
+    assert rs.rows[0].vals[0].as_i64() is .Some(0)
+    j.flush(mut db)?
+    assert j.flushed() == 5
+    }
+}
