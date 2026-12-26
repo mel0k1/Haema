@@ -245,7 +245,7 @@ test "journal batch flush writes rows and advances last_seq" {
 
 @tag("host-effects")
 test "journal resumes sequence after reopen" {
-    provide { std.sys.MemFs, std.sys.SystemStdio } {
+    provide { std.sys.MemFs } {
     let path = "/journal.db"
 
     let entries: Vec<Entry> = []
@@ -268,19 +268,6 @@ test "journal resumes sequence after reopen" {
     defer bsqlite.Database.close(move db2)
     let j2 = Journal.new()
     j2.prepare(mut db2)?
-    let mcount: i64 = try {
-        let mv = db2.returning("SELECT COUNT(*) FROM journal_meta")?
-        match mv.rows[0].vals[0].as_i64() { .Some(v) => v, .None => -1 }
-    } catch { _ => -2 }
-    let mval: i64 = try {
-        let mv = db2.returning("SELECT value FROM journal_meta WHERE key = 'last_seq'")?
-        if mv.rows.len() == 0 { -3 } else { match mv.rows[0].vals[0].as_i64() { .Some(v) => v, .None => -4 } }
-    } catch { _ => -5 }
-    let jcount: i64 = try {
-        let mv = db2.returning("SELECT COUNT(*) FROM journal")?
-        match mv.rows[0].vals[0].as_i64() { .Some(v) => v, .None => -6 }
-    } catch { _ => -7 }
-    std.sys.Stdio.eprintln("reopen diag: meta_rows=${mcount} last_seq=${mval} journal_rows=${jcount}")
     assert j2.last_seq() == 20
     let more: Vec<Entry> = []
     let s: u64 = 15
