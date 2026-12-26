@@ -212,24 +212,24 @@ pub fn Journal.ingest_wire(mut j: Journal, move frames: Vec<haema.protocol.Frame
 /// every key=value row into the `records` table and re-emits each record
 /// through `std.Log` (fields `key`/`val`), so a pkg/log File layer writes the
 /// JSONL insurance copy. `tx_no` comes from the wire header.
-pub fn Journal.apply_tx(mut j: Journal, mut db: bsqlite.Database, tx_no: u64, move recs: Vec<haema.protocol.Rec>) -> u64 needs { std.sys.Fs, std.Log } fails { haema.protocol.Err } {
+pub fn Journal.apply_tx(mut j: Journal, mut db: bsqlite.Database, tx_no: u64, move recs: Vec<haema.protocol.Rec>) -> u64 needs { std.sys.Fs, std.Log } fails { haema.protocol.Err, bsqlite.Error } {
     let n = 0
-    for i in 0..recs.len() {
-        let r = recs[i]
-        let sql = "INSERT OR IGNORE INTO records(tx, key, val) VALUES (".clone()
-        sql.push(std.text.show(tx_no))
-        sql.push(", '")
-        sql.push(r.key)
-        sql.push("', '")
-        sql.push(r.val)
-        sql.push("'")
-        try {
-            let _ = db.exec(sql)?
-            ()
-        } catch { _ => fail .Io }
-        n += 1
-        emit_record(r)
-    }
+    db.transaction(|mut tx: bsqlite.Database| -> () {
+        for i in 0..recs.len() {
+            let r = recs[i]
+            let params = [
+                bsqlite.OwnedVal.Int(tx_no.to_i64()),
+                bsqlite.OwnedVal.text(r.key),
+                bsqlite.OwnedVal.text(r.val),
+            ]
+            let _ = tx.exec_params(
+                "INSERT OR IGNORE INTO records(tx, key, val) VALUES (?1, ?2, ?3)",
+                params,
+            )?
+            n += 1
+            emit_record(r)
+        }
+    })?
     n
 }
 
