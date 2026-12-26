@@ -102,7 +102,7 @@ pub fn Journal.prepare(mut j: Journal, mut db: bsqlite.Database) -> () needs { s
         let _ = db.exec(
             "CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL UNIQUE, ts_ns INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL)",
         )?
-        let _ = db.exec("CREATE TABLE IF NOT EXISTS journal_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")?
+        let _ = db.exec("CREATE TABLE IF NOT EXISTS journal_meta(key TEXT PRIMARY KEY, value)")?
         ()
     } catch { _ => fail .Io }
     let last: i64 = try {
