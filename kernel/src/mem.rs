@@ -28,6 +28,7 @@ pub unsafe extern "C" fn memset(dest: *mut c_void, val: i32, n: usize) -> *mut c
     core::arch::naked_asm!(
         "mov rax, rdi",
         "mov rcx, rdx",
+        "mov eax, esi",
         "rep stosb",
         "ret",
     );

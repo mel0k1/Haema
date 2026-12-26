@@ -17,6 +17,12 @@ pub const S_KLOG: u64 = 8;
 pub const S_KLOG_READ: u64 = 9;
 pub const S_WHOIS: u64 = 10;
 pub const S_JFEED: u64 = 11;
+pub const S_JSNAP: u64 = 12;
+pub const S_JLOAD: u64 = 13;
+pub const S_JLAST: u64 = 14;
+
+/// Max bytes for sandbox snapshot/restore round-trips.
+const J_SNAP_MAX: u64 = 8192;
 
 pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;
@@ -176,6 +182,72 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     neg(E_IO)
                 } else {
                     rows as u64
+                }
+            }
+        }
+        S_JSNAP => {
+            // Dump sandbox rows into a user buffer: a1=ptr, a2=cap.
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a2 == 0 || a2 > J_SNAP_MAX || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = alloc::vec![0u8; a2 as usize];
+                let n = crate::wasm::dump(&mut buf);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    let p = a1 as *mut u8;
+                    unsafe {
+                        for i in 0..n {
+                            core::ptr::write(p.add(i as usize), buf[i as usize]);
+                        }
+                    }
+                    n as u64
+                }
+            }
+        }
+        S_JLOAD => {
+            // Restore sandbox rows from a user buffer: a1=ptr, a2=len.
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a2 == 0 || a2 > J_SNAP_MAX || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let p = a1 as *const u8;
+                let mut bytes = alloc::vec::Vec::with_capacity(a2 as usize);
+                unsafe {
+                    for i in 0..a2 {
+                        bytes.push(core::ptr::read(p.add(i as usize)));
+                    }
+                }
+                let rows = crate::wasm::load(&bytes);
+                if rows < 0 {
+                    neg(E_IO)
+                } else {
+                    rows as u64
+                }
+            }
+        }
+        S_JLAST => {
+            // Copy the last row's message into a user buffer: a1=ptr, a2=cap.
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a2 == 0 || a2 > J_SNAP_MAX || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = alloc::vec![0u8; a2 as usize];
+                let n = crate::wasm::last_msg(&mut buf);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    let p = a1 as *mut u8;
+                    unsafe {
+                        for i in 0..n {
+                            core::ptr::write(p.add(i as usize), buf[i as usize]);
+                        }
+                    }
+                    n as u64
                 }
             }
         }

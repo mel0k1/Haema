@@ -1,0 +1,1 @@
+Package { name: "jguest", caps: [.Clock, .Env, .Fs, .Stdio], test_caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio], deps: [Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }], ffi: Ffi { symbols: ["journal_roundtrip", "journal_probe_split", "journal_probe_insert", "journal_errno", "journal_feed", "journal_rows", "journal_last_msg", "journal_init"] } }

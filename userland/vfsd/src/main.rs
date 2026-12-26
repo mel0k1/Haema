@@ -23,6 +23,7 @@ const MAX_FD: usize = 8;
 const KIND_CONSOLE: u64 = 1;
 const KIND_FILE: u64 = 2;
 const KIND_APPEND: u64 = 3;
+const KIND_SNAP: u64 = 4;
 const LOG_CAP: usize = 16384;
 
 struct RamFile {
@@ -30,7 +31,7 @@ struct RamFile {
     data: &'static [u8],
 }
 
-static FILES: [RamFile; 3] = [
+static FILES: [RamFile; 4] = [
     RamFile {
         name: b"/etc/motd",
         data: b"Haema 0.3: vfsd serves files from ring 3\n",
@@ -43,11 +44,17 @@ static FILES: [RamFile; 3] = [
         name: b"/var/log/klog.jsonl",
         data: b"",
     },
+    RamFile {
+        name: b"/var/log/journal.snapshot",
+        data: b"",
+    },
 ];
 
 /// Backing store of the append-mode journal file.
 static mut LOG_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
 static mut LOG_LEN: usize = 0;
+static mut SNAP_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
+static mut SNAP_LEN: usize = 0;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_KIND: [u64; MAX_FD] = [0; MAX_FD];
@@ -145,6 +152,7 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
             let kind = match idx {
                 1 => KIND_CONSOLE,
                 2 => KIND_APPEND,
+                3 => KIND_SNAP,
                 _ => KIND_FILE,
             };
             unsafe {
@@ -176,6 +184,16 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
             let n = if m[3] < left { m[3] } else { left };
             for j in 0..n {
                 core::ptr::write((m[2] + j) as *mut u8, LOG_BUF[start + j as usize]);
+            }
+            FD_POS[i] += n as usize;
+            return (n, 0);
+        }
+        if FD_KIND[i] == KIND_SNAP {
+            let start = FD_POS[i];
+            let left = (SNAP_LEN - start) as u64;
+            let n = if m[3] < left { m[3] } else { left };
+            for j in 0..n {
+                core::ptr::write((m[2] + j) as *mut u8, SNAP_BUF[start + j as usize]);
             }
             FD_POS[i] += n as usize;
             return (n, 0);
@@ -214,6 +232,23 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             LOG_LEN = end;
             FD_POS[i] = end;
             return (end as u64 - LOG_LEN as u64 + m[3], 0);
+        }
+        if FD_KIND[i] == KIND_SNAP {
+            let start = FD_POS[i];
+            let mut end = start + m[3] as usize;
+            if end > LOG_CAP {
+                end = LOG_CAP;
+            }
+            let mut k = start;
+            while k < end {
+                SNAP_BUF[k] = core::ptr::read((m[2] + (k - start) as u64) as *const u8);
+                k += 1;
+            }
+            if end > SNAP_LEN {
+                SNAP_LEN = end;
+            }
+            FD_POS[i] = end;
+            return ((end - start) as u64, 0);
         }
         if FD_KIND[i] != KIND_CONSOLE {
             return (0, E_RO);

@@ -5,11 +5,16 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 
 const SYS_OPEN: u64 = 0;
+const SYS_READ: u64 = 1;
 const SYS_WRITE: u64 = 2;
+const SYS_CLOSE: u64 = 3;
 const SYS_RECV: u64 = 5;
 const SYS_KLOG: u64 = 8;
 const SYS_YIELD: u64 = 4;
 const SYS_JFEED: u64 = 11;
+const SYS_JSNAP: u64 = 12;
+const SYS_JLOAD: u64 = 13;
+const SYS_JLAST: u64 = 14;
 
 /// Wire tags matching haema.protocol (5-word frames, kernel ipc::Message).
 const WIRE_BATCH: u64 = 0xa11ce_ba7c;
@@ -19,6 +24,10 @@ const CHUNK: usize = 32;
 
 /// The ramfs append file served by vfsd.
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
+
+/// Sandbox journal snapshot file: sandbox rows are dumped here (vfsd-backed)
+/// and reloaded at startup when present.
+const SNAP_PATH: &[u8] = b"/var/log/journal.snapshot";
 
 fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     let ret: i64;
@@ -67,6 +76,9 @@ static mut TX_WANT: u64 = 0;
 static mut TX_NO: u64 = 0;
 static mut FEED: [u8; 4096] = [0; 4096];
 static mut WASM_SEEN: bool = false;
+static mut SNAP: [u8; 8192] = [0; 8192];
+static mut SNAP_DONE: bool = false;
+static mut TX_LAST_SEEN: bool = false;
 
 fn put(out: &mut [u8], pos: &mut usize, b: u8) {
     if *pos < out.len() {
@@ -337,8 +349,107 @@ fn journal_tx(fd: i64, no: u64) -> u64 {
     rows
 }
 
+/// Writes `bytes` to `path` via vfsd; returns the fd or <0.
+fn write_file(path: &[u8], bytes: &[u8]) -> i64 {
+    let fd = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
+    if fd < 0 {
+        return fd;
+    }
+    let w = sys(SYS_WRITE, fd as u64, bytes.as_ptr() as u64, bytes.len() as u64);
+    sys(SYS_CLOSE, fd as u64, 0, 0);
+    if w < 0 {
+        w
+    } else {
+        bytes.len() as i64
+    }
+}
+
+/// Reads up to `out.len()` bytes from `path`; returns the count or <0.
+fn read_file(path: &[u8], out: &mut [u8]) -> i64 {
+    let fd = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
+    if fd < 0 {
+        return fd;
+    }
+    let n = sys(SYS_READ, fd as u64, out.as_mut_ptr() as u64, out.len() as u64);
+    sys(SYS_CLOSE, fd as u64, 0, 0);
+    n
+}
+
+/// Startup restore: if a sandbox snapshot file exists, load it into the
+/// sandbox. With the current ramfs this fires only within one boot, but the
+/// flow is the durable one once vfsd gains a block-backed tree.
+fn restore_sandbox() {
+    let snap = unsafe { &mut SNAP };
+    let n = read_file(SNAP_PATH, snap);
+    if n <= 0 {
+        return;
+    }
+    let rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);
+    if rows >= 0 {
+        klog(b"kjournal: wasm restored ");
+        put_klog_dec(rows as u64);
+        klog(b" rows from snapshot\n");
+    }
+}
+
+/// After the first non-empty feed: dump sandbox rows to the snapshot file,
+/// then read it back and reload it into the sandbox — the dump -> file ->
+/// load round-trip is the persistence contract, proven once at boot.
+fn snapshot_roundtrip() {
+    unsafe {
+        if SNAP_DONE {
+            return;
+        }
+        SNAP_DONE = true;
+    }
+    let snap = unsafe { &mut SNAP };
+    let n = sys(SYS_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
+    if n <= 0 {
+        klog(b"kjournal: wasm snapshot failed\n");
+        return;
+    }
+    let w = write_file(SNAP_PATH, &snap[..n as usize]);
+    if w < 0 {
+        klog(b"kjournal: wasm snapshot write failed\n");
+        return;
+    }
+    klog(b"kjournal: wasm snapshot ");
+    put_klog_dec(n as u64);
+    klog(b" bytes\n");
+    let mut back = [0u8; 8192];
+    let n2 = read_file(SNAP_PATH, &mut back);
+    if n2 <= 0 {
+        klog(b"kjournal: wasm snapshot readback failed\n");
+        return;
+    }
+    let rows = sys(SYS_JLOAD, back.as_ptr() as u64, n2 as u64, 0);
+    if rows >= 0 {
+        klog(b"kjournal: wasm reloaded rows ");
+        put_klog_dec(rows as u64);
+        klog(b"\n");
+    }
+}
+
+/// One-shot tail read: klog the sandbox journal's last row message.
+fn log_last_row() {
+    unsafe {
+        if TX_LAST_SEEN {
+            return;
+        }
+        TX_LAST_SEEN = true;
+    }
+    let snap = unsafe { &mut SNAP };
+    let n = sys(SYS_JLAST, snap.as_ptr() as u64, 256, 0);
+    if n > 0 {
+        klog(b"kjournal: wasm last: ");
+        klog(&snap[..n as usize]);
+        klog(b"\n");
+    }
+}
+
 fn run() -> ! {
     klog(b"kjournal: journal writer up\n");
+    restore_sandbox();
     let mut fd: i64 = -1;
     let mut lines_total = 0u64;
     let mut batches = 0u64;
@@ -398,6 +509,7 @@ fn run() -> ! {
                             klog(b"kjournal: wasm rows ");
                             put_klog_dec(rows as u64);
                             klog(b"\n");
+                            snapshot_roundtrip();
                         }
                         if batches % 50 == 1 {
                             klog(b"kjournal: ");
@@ -428,6 +540,7 @@ fn run() -> ! {
                         klog(b": ");
                         put_klog_dec(n);
                         klog(b" records\n");
+                        log_last_row();
                     }
                 }
             }

@@ -17,7 +17,10 @@ struct Sandbox {
     memory: Memory,
     scratch: TypedFunc<(), i32>,
     feed: TypedFunc<(u32, u32), i64>,
-    rows: TypedFunc<(), i32>,
+    rows: TypedFunc<(), i64>,
+    dump: TypedFunc<(u32, u32), i64>,
+    load: TypedFunc<(u32, u32), i64>,
+    last: TypedFunc<(u32, u32), i64>,
 }
 
 /// Loads the journal.wasm module (ISO module 4) and instantiates it.
@@ -64,7 +67,7 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
             return;
         }
     };
-    let rows = match instance.get_typed_func::<(), i32>(&store, "journal_rows") {
+    let rows = match instance.get_typed_func::<(), i64>(&store, "journal_rows") {
         Ok(f) => f,
         Err(_) => {
             crate::log::puts("wasm: no journal_rows\n");
@@ -76,7 +79,7 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
     // guest set its counters via journal_init().
     let memsize = memory.data(&store).len();
     memory.data_mut(&mut store).fill(0);
-    let init = match instance.get_typed_func::<(), i32>(&store, "journal_init") {
+    let init = match instance.get_typed_func::<(), i64>(&store, "journal_init") {
         Ok(f) => f,
         Err(_) => {
             crate::log::puts("wasm: no journal_init\n");
@@ -87,7 +90,28 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
         crate::log::puts("wasm: journal_init failed\n");
         return;
     }
-    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch, feed, rows });
+    let dump = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_dump") {
+        Ok(f) => f,
+        Err(_) => {
+            crate::log::puts("wasm: no journal_dump\n");
+            return;
+        }
+    };
+    let load = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_load") {
+        Ok(f) => f,
+        Err(_) => {
+            crate::log::puts("wasm: no journal_load\n");
+            return;
+        }
+    };
+    let last = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_last_msg") {
+        Ok(f) => f,
+        Err(_) => {
+            crate::log::puts("wasm: no journal_last_msg\n");
+            return;
+        }
+    };
+    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch, feed, rows, dump, load, last });
     READY.store(true, Ordering::Relaxed);
     crate::log::puts("wasm: sandbox ready, modules ");
     crate::log::dec64(count);
@@ -129,4 +153,90 @@ pub fn feed(lines: &[u8]) -> i64 {
         },
         Err(_) => -5,
     }
+}
+
+
+/// Serializes sandbox rows ("seq|level|source|message\n" lines) into `buf`;
+/// returns the byte count, or a negative error.
+pub fn dump(buf: &mut [u8]) -> i64 {
+    if !READY.load(Ordering::Relaxed) {
+        return -1;
+    }
+    let mut sb = SANDBOX.lock();
+    let Some(sb) = sb.as_mut() else {
+        return -1;
+    };
+    let off = match sb.scratch.call(&mut sb.store, ()) {
+        Ok(off) => off as u32,
+        Err(_) => return -2,
+    };
+    let n = match sb.dump.call(&mut sb.store, (off, buf.len() as u32)) {
+        Ok(n) => n,
+        Err(_) => return -3,
+    };
+    if n < 0 {
+        return -4;
+    }
+    let n = n as usize;
+    if n > buf.len() {
+        return -5;
+    }
+    if sb.memory.read(&sb.store, off as usize, &mut buf[..n]).is_err() {
+        return -6;
+    }
+    n as i64
+}
+
+/// Restores rows from "seq|level|source|message\n" lines; resets the
+/// sandbox first; returns the row count, or a negative error.
+pub fn load(bytes: &[u8]) -> i64 {
+    if !READY.load(Ordering::Relaxed) {
+        return -1;
+    }
+    let mut sb = SANDBOX.lock();
+    let Some(sb) = sb.as_mut() else {
+        return -1;
+    };
+    let off = match sb.scratch.call(&mut sb.store, ()) {
+        Ok(off) => off as u32,
+        Err(_) => return -2,
+    };
+    if sb.memory.write(&mut sb.store, off as usize, bytes).is_err() {
+        return -3;
+    }
+    match sb.load.call(&mut sb.store, (off, bytes.len() as u32)) {
+        Ok(rows) => rows as i64,
+        Err(_) => -4,
+    }
+}
+
+/// Copies the last row's message into `buf`; returns the length, or a
+/// negative error (-1 includes "sandbox not ready").
+pub fn last_msg(buf: &mut [u8]) -> i64 {
+    if !READY.load(Ordering::Relaxed) {
+        return -1;
+    }
+    let mut sb = SANDBOX.lock();
+    let Some(sb) = sb.as_mut() else {
+        return -1;
+    };
+    let off = match sb.scratch.call(&mut sb.store, ()) {
+        Ok(off) => off as u32,
+        Err(_) => return -2,
+    };
+    let n = match sb.last.call(&mut sb.store, (off, buf.len() as u32)) {
+        Ok(n) => n,
+        Err(_) => return -3,
+    };
+    if n < 0 {
+        return -4;
+    }
+    let n = n as usize;
+    if n > buf.len() {
+        return -5;
+    }
+    if sb.memory.read(&sb.store, off as usize, &mut buf[..n]).is_err() {
+        return -6;
+    }
+    n as i64
 }

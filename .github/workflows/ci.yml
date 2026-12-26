@@ -78,6 +78,9 @@ jobs:
           grep -q "wasm: +[0-9]* rows" serial.log
           grep -q "hello: record tx sent" serial.log
           grep -q "kjournal: record tx 1: 2 records" serial.log
+          grep -q "kjournal: wasm last: app|app=hello" serial.log
+          grep -q "kjournal: wasm snapshot " serial.log
+          grep -q "kjournal: wasm reloaded rows " serial.log
       - uses: actions/upload-artifact@v4
         with:
           name: haema-iso
@@ -104,3 +107,14 @@ jobs:
         working-directory: servers
       - run: blood test --show-output
         working-directory: servers
+      - name: fetch jguest packages
+        run: blood pkg fetch
+        working-directory: wasm/jguest
+      - name: build freestanding blood journal guest (wasm32)
+        run: BLOOD_CPU=-mno-simd128 blood build haema.jguest.main --target wasm32 --emit cdylib -o build/journal-blood.wasm
+        working-directory: wasm/jguest
+      - name: host-check blood guest under wasmi
+        run: |
+          cargo run -q --release -- build/journal-blood.wasm
+          cargo run -q --release -- ../journal/target/wasm32-unknown-unknown/release/journal.wasm
+        working-directory: wasm/check
