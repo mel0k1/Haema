@@ -83,6 +83,23 @@ impl FrameAlloc {
                 f += FRAME;
             }
         }
+        // Reserve every frame Limine reports as not-usable (kernel, modules,
+        // reclaimable boot memory): the module ELF images stay mapped in RAM
+        // and are read later by elf::spawn_image, so handing those frames out
+        // to stacks or user images silently corrupts both.
+        for i in 0..info.memmap_len() {
+            let e = info.entry(i as usize);
+            if e.kind == MEMMAP_USABLE {
+                continue;
+            }
+            let base = e.base & !(FRAME - 1);
+            let end = (e.base + e.length + FRAME - 1) & !(FRAME - 1);
+            let mut f = base;
+            while f < end {
+                mark_used(f);
+                f += FRAME;
+            }
+        }
         TOP.store(top, Ordering::Relaxed);
         CURSOR.store(0, Ordering::Relaxed);
         FrameAlloc

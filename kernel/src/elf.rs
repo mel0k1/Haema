@@ -55,7 +55,7 @@ pub fn spawn_all() {
     }
     let vfsd = spawn_image(0, CAP_IPC | CAP_KLOG);
     let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG);
-    let klogd: u64 = 0;
+    let klogd = if n > 2 { spawn_image(2, CAP_KLOG) } else { 0 };
     syscall::set_vfs_box(sched::task_mbox(vfsd));
     log::puts("elf: vfsd task ");
     log::dec64(vfsd);

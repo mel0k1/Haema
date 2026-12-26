@@ -22,7 +22,7 @@ export fn set_rsp0(v: u64) void = {
 	tss_data.rsp0 = v;
 };
 
-type tss = struct {
+type tss = struct @packed {
         res0: u32,
         rsp0: u64,
         rsp1: u64,
