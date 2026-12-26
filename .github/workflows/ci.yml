@@ -113,8 +113,9 @@ jobs:
       - name: build freestanding blood journal guest (wasm32)
         run: BLOOD_CPU=-mno-simd128 blood build haema.jguest.main --target wasm32 --emit cdylib -o build/journal-blood.wasm
         working-directory: wasm/jguest
-      - name: host-check blood guest under wasmi
+      - name: host-check both guests under wasmi
         run: |
-          cargo run -q --release -- build/journal-blood.wasm
+          cargo build -q --release --target wasm32-unknown-unknown --manifest-path ../journal/Cargo.toml
+          cargo run -q --release -- ../jguest/build/journal-blood.wasm
           cargo run -q --release -- ../journal/target/wasm32-unknown-unknown/release/journal.wasm
         working-directory: wasm/check
