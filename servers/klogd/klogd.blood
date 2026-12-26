@@ -106,10 +106,7 @@ pub fn Journal.prepare(mut j: Journal, mut db: bsqlite.Database) -> () needs { s
         ()
     } catch { _ => fail .Io }
     let last: i64 = try {
-        let rs = db.returning_params(
-            "SELECT value FROM journal_meta WHERE key = ?",
-            [bsqlite.OwnedVal.text("last_seq")],
-        )?
+        let rs = db.returning("SELECT value FROM journal_meta WHERE key = 'last_seq'")?
         if rs.rows.len() == 0 {
             0
         } else {
