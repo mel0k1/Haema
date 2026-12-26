@@ -91,6 +91,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: fetch pinned packages
         run: blood pkg fetch
+        working-directory: servers
       - run: blood check
         working-directory: servers
       - run: blood test --engine vm
