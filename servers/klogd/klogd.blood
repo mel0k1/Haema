@@ -93,7 +93,7 @@ pub struct Journal {
 
 /// Empty journal with the default batch size.
 pub fn Journal.new() -> Journal {
-    Journal { pending: [], batch: BATCH, flushed: 0, last_seq: 0, next_seq: 0 }
+    Journal { pending: [], batch: BATCH, flushed: 0, last_seq: 0, next_seq: 1 }
 }
 
 /// Creates the journal schema on `db` and resumes the sequence from the
@@ -353,7 +353,7 @@ test "wire batches land in the journal" {
         defer bsqlite.Database.close(move db)
         j.prepare(mut db)?
         j.ingest_wire(frames)?
-        assert j.pending() == 2 && j.next_seq() == 2
+        assert j.pending() == 2 && j.next_seq() == 3
         assert j.last_seq() == 0
         j.flush(mut db)?
         assert j.flushed() == 2 && j.last_seq() == 2
@@ -382,13 +382,12 @@ test "jsonl backup writes entries through pkg log file" {
         assert raw.len() > 0
         let found: bool = false
         let faults: u64 = 0
-        for i in 0..raw.len() - 4 {
-            let ok = raw[i] == 'v' && raw[i + 1] == 'f' && raw[i + 2] == 's' && raw[i + 3] == 'd'
-            if ok {
-                found = true
-            }
+        for i in 0..raw.len() {
             if raw[i] == '\n' {
                 faults += 1
+            }
+            if i + 3 < raw.len() && raw[i] == 'v' && raw[i + 1] == 'f' && raw[i + 2] == 's' && raw[i + 3] == 'd' {
+                found = true
             }
         }
         assert found
