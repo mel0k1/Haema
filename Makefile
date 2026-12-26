@@ -8,7 +8,7 @@ LIMINE_VERSION := 12.12.0
 LIMINE_DIR := $(BUILD)/limine
 QEMU ?= qemu-system-x86_64
 
-.PHONY: all kernel boot userland iso run clean
+.PHONY: all kernel boot userland wasm iso run clean
 
 all: iso
 
@@ -32,7 +32,12 @@ userland:
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-klogd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/klogd/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-kjournal.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/kjournal/Cargo.toml
 
-iso: boot userland
+wasm:
+	@$(CARGO) build --release --target wasm32-unknown-unknown --manifest-path wasm/journal/Cargo.toml
+	@mkdir -p $(BUILD)
+	@cp wasm/journal/target/wasm32-unknown-unknown/release/journal.wasm $(BUILD)/journal.wasm
+
+iso: boot userland wasm
 	@mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root/boot
 	@test -f $(LIMINE_DIR)/limine-binary/limine-bios.sys || curl -sL https://github.com/Limine-Bootloader/Limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.gz | tar -xz -C $(LIMINE_DIR)
 	@test -f $(LIMINE_DIR)/limine || cc -O2 -o $(LIMINE_DIR)/limine $(LIMINE_DIR)/limine-binary/limine.c
@@ -41,6 +46,7 @@ iso: boot userland
 	@cp userland/hello/target/$(TARGET)/release/hello $(BUILD)/iso-root/boot/hello
 	@cp userland/klogd/target/$(TARGET)/release/klogd $(BUILD)/iso-root/boot/klogd
 	@cp userland/kjournal/target/$(TARGET)/release/kjournal $(BUILD)/iso-root/boot/kjournal
+	@cp $(BUILD)/journal.wasm $(BUILD)/iso-root/boot/journal.wasm
 	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios-cd.bin $(BUILD)/iso-root/
@@ -52,5 +58,5 @@ run: iso
 	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -display none -serial stdio
 
 clean:
-	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target
+	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target wasm/journal/target
 

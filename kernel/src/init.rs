@@ -7,6 +7,7 @@ use crate::sched;
 pub fn run(info: &Handoff) -> ! {
     cpu::init();
     elf::init(info);
+    crate::wasm::init(info.modules_len(), elf::module_bytes(4));
     elf::spawn_all();
     log::puts("init: dispatching userland\n");
     sched::dispatch();

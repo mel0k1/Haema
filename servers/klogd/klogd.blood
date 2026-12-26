@@ -104,6 +104,9 @@ pub fn Journal.prepare(mut j: Journal, mut db: bsqlite.Database) -> () needs { s
             "CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL UNIQUE, ts_ns INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL)",
         )?
         let _ = db.exec("CREATE TABLE IF NOT EXISTS journal_meta(key TEXT PRIMARY KEY, value)")?
+        let _ = db.exec(
+            "CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT, tx INTEGER NOT NULL, key TEXT NOT NULL, val TEXT NOT NULL)",
+        )?
         ()
     } catch { _ => fail .Io }
     let last: i64 = try {
@@ -203,6 +206,36 @@ pub fn Journal.ingest_wire(mut j: Journal, move frames: Vec<haema.protocol.Frame
     }
     j.next_seq += lines.len()
     j.ingest(entries)
+}
+
+/// Applies one record transaction (see haema.protocol records_of): inserts
+/// every key=value row into the `records` table and re-emits each record
+/// through `std.Log` (fields `key`/`val`), so a pkg/log File layer writes the
+/// JSONL insurance copy. `tx_no` comes from the wire header.
+pub fn Journal.apply_tx(mut j: Journal, mut db: bsqlite.Database, tx_no: u64, move recs: Vec<haema.protocol.Rec>) -> u64 needs { std.sys.Fs, std.Log } fails { haema.protocol.Err } {
+    let n = 0
+    for i in 0..recs.len() {
+        let r = recs[i]
+        let sql = "INSERT OR IGNORE INTO records(tx, key, val) VALUES (".clone()
+        sql.push(std.text.show(tx_no))
+        sql.push(", '")
+        sql.push(r.key)
+        sql.push("', '")
+        sql.push(r.val)
+        sql.push("'")
+        try {
+            let _ = db.exec(sql)?
+            ()
+        } catch { _ => fail .Io }
+        n += 1
+        emit_record(r)
+    }
+    n
+}
+
+/// Re-emits one record at Info level with key/val fields.
+pub fn emit_record(r: haema.protocol.Rec) needs { std.Log } {
+    std.Log.info("record", [.Str("key", r.key), .Str("val", r.val)])
 }
 
 /// Flushes one bsqlite batch and re-emits the same entries at their levels,
@@ -394,3 +427,23 @@ test "jsonl backup writes entries through pkg log file" {
         assert faults >= 2
         }
     }
+
+
+@tag("host-effects")
+test "record tx lands in the records table" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.Log.Null } {
+        let j = Journal.new()
+        let db = bsqlite.Database.open_writer("/journal.db", "")?
+        defer bsqlite.Database.close(move db)
+        j.prepare(mut db)?
+        let recs: Vec<haema.protocol.Rec> = []
+        recs.push(haema.protocol.Rec { key: "event", val: "boot-ok" })
+        recs.push(haema.protocol.Rec { key: "app", val: "hello" })
+        let n = j.apply_tx(mut db, 7, recs)?
+        assert n == 2
+        let rs = (try db.returning("SELECT tx, key, val FROM records ORDER BY id"))?
+        assert rs.rows.len() == 2
+        assert rs.rows[0].vals[0].as_i64() is .Some(7)
+        assert rs.rows[1].vals[1].as_str() is .Some("app") && rs.rows[1].vals[2].as_str() is .Some("hello")
+    }
+}

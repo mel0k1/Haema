@@ -9,10 +9,11 @@ crate-type = ["staticlib"]
 
 [profile.release]
 panic = "abort"
-lto = true
+lto = "thin"
 codegen-units = 1
 
 [dependencies]
 x86_64 = { version = "0.15", default-features = false, features = ["instructions"] }
 spin = "0.10"
 linked_list_allocator = "0.10"
+wasmi = { version = "0.31.2", default-features = false }

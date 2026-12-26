@@ -10,7 +10,7 @@ use crate::handoff::Handoff;
 use crate::log;
 
 pub const HEAP_BASE: u64 = 0xffff_c900_0000_0000;
-pub const HEAP_PAGES: u64 = 1024;
+pub const HEAP_PAGES: u64 = 4096;
 const STACK_BASE: u64 = 0xffff_a800_0000_0000;
 
 pub const USER_CODE_BASE: u64 = 0x0000_0000_4000_0000;

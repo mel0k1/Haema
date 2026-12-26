@@ -83,7 +83,7 @@ export type mod_info = struct {
         sz: u64,
 };
 
-let mod_table: [4]mod_info = [mod_info { addr = 0, sz = 0 }...];
+let mod_table: [8]mod_info = [mod_info { addr = 0, sz = 0 }...];
 
 fn die(msg: str) never = {
         arch::puts(msg);

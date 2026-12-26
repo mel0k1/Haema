@@ -16,6 +16,7 @@ pub const S_EXIT: u64 = 7;
 pub const S_KLOG: u64 = 8;
 pub const S_KLOG_READ: u64 = 9;
 pub const S_WHOIS: u64 = 10;
+pub const S_JFEED: u64 = 11;
 
 pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;
@@ -155,6 +156,27 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 neg(E_INVAL)
             } else {
                 log::ring_read(a1 as *mut u8, a2 as usize) as u64
+            }
+        }
+        S_JFEED => {
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a2 == 0 || a2 > KLOG_MAX || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let p = a1 as *const u8;
+                let mut lines = alloc::vec::Vec::with_capacity(a2 as usize);
+                unsafe {
+                    for i in 0..a2 {
+                        lines.push(core::ptr::read(p.add(i as usize)));
+                    }
+                }
+                let rows = crate::wasm::feed(&lines);
+                if rows < 0 {
+                    neg(E_IO)
+                } else {
+                    rows as u64
+                }
             }
         }
         S_WHOIS => {

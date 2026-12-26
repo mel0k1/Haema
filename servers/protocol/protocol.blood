@@ -91,6 +91,60 @@ pub const WIRE_DATA: u64 = 0xda7a_0001
 /// Payload bytes per data frame: words[1..5], little-endian.
 pub const WIRE_CHUNK: u64 = 32
 
+/// Record transaction header tag: application events submitted to kjournal.
+pub const WIRE_TX: u64 = 0x7e1a_b1e7
+
+/// One key=value record of a transaction.
+@derive(Eq, Show) pub struct Rec {
+    pub key: str,
+    pub val: str,
+}
+
+/// Header frame for a record transaction: `[WIRE_TX, tx_no, total, n_data, 0]`.
+pub fn Frame.tx_header(tx_no: u64, total_bytes: u64, n_data: u64) -> Frame {
+    Frame { words: [WIRE_TX, tx_no, total_bytes, n_data, 0] }
+}
+
+/// Splits a transaction payload into `key=value` records (one per line).
+/// Lines without `=` are skipped.
+pub fn records_of(move bytes: Vec<u8>) -> Vec<Rec> {
+    let out: Vec<Rec> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
+            if i > start {
+                let rec = Rec { key: "", val: "" }
+                let eq = find_eq(bytes[start..i].to_vec())
+                if eq >= 0 {
+                    rec.key = bytes_to_str(bytes[start..start + eq.to_u64()].to_vec())
+                    rec.val = bytes_to_str(bytes[start + eq.to_u64() + 1..i].to_vec())
+                    out.push(rec)
+                }
+            }
+            start = i + 1
+        }
+    }
+    if bytes.len() > start {
+        let eq = find_eq(bytes[start..bytes.len()].to_vec())
+        if eq >= 0 {
+            let rec = Rec { key: "", val: "" }
+            rec.key = bytes_to_str(bytes[start..start + eq.to_u64()].to_vec())
+            rec.val = bytes_to_str(bytes[start + eq.to_u64() + 1..bytes.len()].to_vec())
+            out.push(rec)
+        }
+    }
+    out
+}
+
+priv fn find_eq(move b: Vec<u8>) -> i64 {
+    for i in 0..b.len() {
+        if b[i] == '=' {
+            return i.to_i64()
+        }
+    }
+    -1
+}
+
 /// A reassembled klog batch: the batch number assigned by the sender and
 /// the raw serial bytes it drained from the kernel ring.
 @derive(Eq, Show) pub struct Batch {
@@ -132,11 +186,21 @@ pub fn Frame.data(move chunk: Vec<u8>) -> Frame fails { haema.protocol.Err } {
 /// back into the sender's batch. Frame order must match the send order,
 /// which the kernel mailbox FIFO guarantees.
 pub fn Frame.run(move frames: Vec<Frame>) -> Batch fails { haema.protocol.Err } {
+    assemble(move frames, WIRE_BATCH)?
+}
+
+/// Reassembles a record transaction (WIRE_TX header) into the same Batch
+/// shape; `batch_no` is the transaction number.
+pub fn Frame.run_tx(move frames: Vec<Frame>) -> Batch fails { haema.protocol.Err } {
+    assemble(move frames, WIRE_TX)?
+}
+
+priv fn assemble(move frames: Vec<Frame>, tag: u64) -> Batch fails { haema.protocol.Err } {
     if frames.len() == 0 {
         fail .Empty
     }
     let h = frames[0]
-    if h.words[0] != WIRE_BATCH {
+    if h.words[0] != tag {
         fail .BadArg
     }
     if h.words[3] != frames.len() - 1 {
@@ -222,4 +286,28 @@ test "lines of a drained batch" {
     }
     let ls = lines_of(bytes)
     assert ls.len() == 2 && ls[0] == "vfsd: ramfs up" && ls[1] == "hello: ring 3 syscall ok"
+}
+
+
+test "record tx frames round trip" {
+    let text: str = "event=boot-ok\napp=hello"
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() {
+        bytes.push(text.byte(i))
+    }
+    let frames: Vec<Frame> = []
+    frames.push(Frame.tx_header(3, text.len(), 1))
+    frames.push(Frame.data(bytes)?)
+    let tx = Frame.run_tx(frames)?
+    assert tx.batch_no == 3 && tx.total == text.len()
+    let rs = records_of(tx.bytes)
+    assert rs.len() == 2 && rs[0].key == "event" && rs[0].val == "boot-ok"
+    assert rs[1].key == "app" && rs[1].val == "hello"
+}
+
+test "run_tx rejects a batch header" {
+    let frames: Vec<Frame> = []
+    frames.push(Frame.header(1, 0, 0))
+    let bad = try Frame.run_tx(frames)
+    assert bad is .Err(.BadArg)
 }

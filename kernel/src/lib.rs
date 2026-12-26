@@ -14,6 +14,7 @@ mod mem;
 mod mm;
 mod sched;
 mod syscall;
+mod wasm;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;

@@ -32,7 +32,7 @@ jobs:
       - name: stage kernel archive
         run: mv build/libhaema_kernel.a build/haema-kernel.a
       - name: rust target
-        run: rustup target add x86_64-unknown-none
+        run: rustup target add x86_64-unknown-none wasm32-unknown-unknown
       - name: build hare toolchain
         run: |
           sudo apt-get update
@@ -74,6 +74,10 @@ jobs:
           grep -q "hello: ring 3 syscall ok" serial.log
           grep -q "kjournal: log file open" serial.log
           grep -q "kjournal: .* lines into /var/log/klog.jsonl" serial.log
+          grep -q "wasm: sandbox ready" serial.log
+          grep -q "wasm: +[0-9]* rows" serial.log
+          grep -q "hello: record tx sent" serial.log
+          grep -q "kjournal: record tx 1: 2 records" serial.log
       - uses: actions/upload-artifact@v4
         with:
           name: haema-iso
