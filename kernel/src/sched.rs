@@ -116,14 +116,14 @@ pub fn spawn_user(entry: u64, ustack: u64, caps: u64) -> u64 {
 unsafe fn build_frame(base: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64) {
     let p = base as *mut u64;
     for i in 0..FRAME_SLOTS {
-        unsafe { core::ptr::write(p.add(i), 0u64) };
+        unsafe { core::ptr::write_volatile(p.add(i), 0u64) };
     }
     unsafe {
-        core::ptr::write(p.add(17), entry);
-        core::ptr::write(p.add(18), cs);
-        core::ptr::write(p.add(19), rflags);
-        core::ptr::write(p.add(20), rsp);
-        core::ptr::write(p.add(21), ss);
+        core::ptr::write_volatile(p.add(17), entry);
+        core::ptr::write_volatile(p.add(18), cs);
+        core::ptr::write_volatile(p.add(19), rflags);
+        core::ptr::write_volatile(p.add(20), rsp);
+        core::ptr::write_volatile(p.add(21), ss);
     }
 }
 
