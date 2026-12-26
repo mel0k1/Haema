@@ -94,7 +94,7 @@ jobs:
         working-directory: servers
       - run: blood check
         working-directory: servers
-      - run: blood test --engine vm
+      - run: blood test --engine vm --skip-tag host-effects
         working-directory: servers
       - run: blood test
         working-directory: servers

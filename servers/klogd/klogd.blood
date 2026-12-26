@@ -206,6 +206,7 @@ test "parse kernel line" {
     assert w.source == "bitmap" && w.level is .Warn
 }
 
+@tag("host-effects")
 test "collect maps ring records with src field" {
     let buf = log.Ring.Buffer.new(16)
     defer buf.close()
@@ -220,6 +221,7 @@ test "collect maps ring records with src field" {
     assert entries[1].level is .Error
 }
 
+@tag("host-effects")
 test "journal batch flush writes rows and advances last_seq" {
     provide { std.sys.MemFs } {
     let db = bsqlite.Database.open_writer("/journal.db", "")?
@@ -244,6 +246,7 @@ test "journal batch flush writes rows and advances last_seq" {
     }
 }
 
+@tag("host-effects")
 test "journal resumes sequence after reopen" {
     provide { std.sys.MemFs } {
     let path = "/journal.db"
@@ -283,6 +286,7 @@ test "journal resumes sequence after reopen" {
     }
 }
 
+@tag("host-effects")
 test "partial batch stays pending until flush" {
     provide { std.sys.MemFs } {
     let db = bsqlite.Database.open_writer("/journal.db", "")?
