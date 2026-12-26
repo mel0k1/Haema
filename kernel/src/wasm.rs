@@ -12,15 +12,32 @@ static SANDBOX: Mutex<Option<Sandbox>> = Mutex::new(None);
 static READY: AtomicBool = AtomicBool::new(false);
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
+/// Guest call ABI. Plain: the Rust guest (journal_scratch-owned buffer,
+/// (ptr, len) exports). Handle: the Blood guest — its state box handle is
+/// returned by journal_init and passed as the first u64 argument.
+enum Abi {
+    Plain {
+        feed: TypedFunc<(u32, u32), i64>,
+        rows: TypedFunc<(), i64>,
+        dump: TypedFunc<(u32, u32), i64>,
+        load: TypedFunc<(u32, u32), i64>,
+        last: TypedFunc<(u32, u32), i64>,
+    },
+    Handle {
+        handle: u64,
+        feed: TypedFunc<(u64, u32, u32), i64>,
+        rows: TypedFunc<(u64,), i64>,
+        dump: TypedFunc<(u64, u32, u32), i64>,
+        load: TypedFunc<(u64, u32, u32), i64>,
+        last: TypedFunc<(u64, u32, u32), i64>,
+    },
+}
+
 struct Sandbox {
     store: Store<()>,
     memory: Memory,
-    scratch: TypedFunc<(), i32>,
-    feed: TypedFunc<(u32, u32), i64>,
-    rows: TypedFunc<(), i64>,
-    dump: TypedFunc<(u32, u32), i64>,
-    load: TypedFunc<(u32, u32), i64>,
-    last: TypedFunc<(u32, u32), i64>,
+    scratch_off: u32,
+    abi: Abi,
 }
 
 /// Loads the journal.wasm module (ISO module 4) and instantiates it.
@@ -53,32 +70,6 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
             return;
         }
     };
-    let scratch = match instance.get_typed_func::<(), i32>(&store, "journal_scratch") {
-        Ok(f) => f,
-        Err(_) => {
-            crate::log::puts("wasm: no journal_scratch\n");
-            return;
-        }
-    };
-    let feed = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_feed") {
-        Ok(f) => f,
-        Err(_) => {
-            crate::log::puts("wasm: no journal_feed\n");
-            return;
-        }
-    };
-    let rows = match instance.get_typed_func::<(), i64>(&store, "journal_rows") {
-        Ok(f) => f,
-        Err(_) => {
-            crate::log::puts("wasm: no journal_rows\n");
-            return;
-        }
-    };
-    // The wasmi instance under no_std does not apply data segments here, so
-    // the guest starts on garbage: zero the whole linear memory and let the
-    // guest set its counters via journal_init().
-    let memsize = memory.data(&store).len();
-    memory.data_mut(&mut store).fill(0);
     let init = match instance.get_typed_func::<(), i64>(&store, "journal_init") {
         Ok(f) => f,
         Err(_) => {
@@ -86,36 +77,141 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
             return;
         }
     };
-    if init.call(&mut store, ()).is_err() {
+    // Silent retry: the first real write of a fresh instance can trap
+    // (guest runtime first-use); the instance stays usable afterwards.
+    let init_ret: i64 = {
+        let mut ret = -1i64;
+        for _ in 0..3 {
+            match init.call(&mut store, ()) {
+                Ok(v) => {
+                    ret = v;
+                    break;
+                }
+                Err(_) => continue,
+            }
+        }
+        ret
+    };
+    if init_ret < 0 {
         crate::log::puts("wasm: journal_init failed\n");
         return;
     }
-    let dump = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_dump") {
-        Ok(f) => f,
-        Err(_) => {
-            crate::log::puts("wasm: no journal_dump\n");
-            return;
+    // Scratch resolution. Plain guests export journal_scratch; handle-ABI
+    // guests (non-zero init return) get host-scratch: fresh pages appended
+    // to linear memory via memory.grow — the host-scratch fallback. Data
+    // segments are NOT zeroed: the Blood guest relies on its own data.
+    let scratch_off: u32 = if init_ret > 0 {
+        match memory.grow(&mut store, wasmi::core::Pages::from(2u16)) {
+            Ok(old) => u32::from(old) * 65536,
+            Err(_) => {
+                crate::log::puts("wasm: host scratch failed\n");
+                return;
+            }
+        }
+    } else {
+        match instance.get_typed_func::<(), i64>(&store, "journal_scratch") {
+            Ok(f) => match f.call(&mut store, ()) {
+                Ok(off) if off > 0 && (off as u64) < memory.data(&store).len() as u64 => off as u32,
+                _ => host_scratch(&memory, &mut store),
+            },
+            Err(_) => host_scratch(&memory, &mut store),
         }
     };
-    let load = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_load") {
-        Ok(f) => f,
-        Err(_) => {
-            crate::log::puts("wasm: no journal_load\n");
-            return;
-        }
+    if scratch_off == 0 {
+        return;
+    }
+    let abi = if init_ret > 0 {
+        let handle = init_ret as u64;
+        let feed = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_feed") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_feed\n");
+                return;
+            }
+        };
+        let rows = match instance.get_typed_func::<(u64,), i64>(&store, "journal_rows") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_rows\n");
+                return;
+            }
+        };
+        let dump = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_dump") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_dump\n");
+                return;
+            }
+        };
+        let load = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_load") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_load\n");
+                return;
+            }
+        };
+        let last = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_last_msg") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_last_msg\n");
+                return;
+            }
+        };
+        Abi::Handle { handle, feed, rows, dump, load, last }
+    } else {
+        let feed = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_feed") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_feed\n");
+                return;
+            }
+        };
+        let rows = match instance.get_typed_func::<(), i64>(&store, "journal_rows") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_rows\n");
+                return;
+            }
+        };
+        let dump = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_dump") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_dump\n");
+                return;
+            }
+        };
+        let load = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_load") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_load\n");
+                return;
+            }
+        };
+        let last = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_last_msg") {
+            Ok(f) => f,
+            Err(_) => {
+                crate::log::puts("wasm: no journal_last_msg\n");
+                return;
+            }
+        };
+        Abi::Plain { feed, rows, dump, load, last }
     };
-    let last = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_last_msg") {
-        Ok(f) => f,
-        Err(_) => {
-            crate::log::puts("wasm: no journal_last_msg\n");
-            return;
-        }
-    };
-    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch, feed, rows, dump, load, last });
+    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch_off, abi });
     READY.store(true, Ordering::Relaxed);
     crate::log::puts("wasm: sandbox ready, modules ");
     crate::log::dec64(count);
     crate::log::putc(b'\n');
+}
+
+fn host_scratch(memory: &Memory, store: &mut Store<()>) -> u32 {
+    crate::log::puts("wasm: scratch host\n");
+    match memory.grow(store, wasmi::core::Pages::from(2u16)) {
+        Ok(old) => u32::from(old) * 65536,
+        Err(_) => {
+            crate::log::puts("wasm: host scratch failed\n");
+            0
+        }
+    }
 }
 
 /// Feeds one batch of "source|message" lines into the sandbox journal.
@@ -128,31 +224,38 @@ pub fn feed(lines: &[u8]) -> i64 {
     let Some(sb) = sb.as_mut() else {
         return -1;
     };
-    let off = match sb.scratch.call(&mut sb.store, ()) {
-        Ok(off) => off as u32,
-        Err(_) => return -2,
-    };
+    let off = sb.scratch_off;
     if sb.memory.write(&mut sb.store, off as usize, lines).is_err() {
         return -3;
     }
-    match sb.feed.call(&mut sb.store, (off, lines.len() as u32)) {
-        Ok(added) => match sb.rows.call(&mut sb.store, ()) {
-            Ok(rows) => {
-                // Log the first non-empty feed only: kernel log lines drain
-                // into the klog ring and would otherwise feed themselves.
-                if added > 0 && !LOGGED.swap(true, Ordering::Relaxed) {
-                    crate::log::puts("wasm: +");
-                    crate::log::dec64(added as u64);
-                    crate::log::puts(" rows, total ");
-                    crate::log::dec64(rows as u64);
-                    crate::log::putc(b'\n');
-                }
-                rows as i64
-            }
-            Err(_) => -4,
+    let rows: i64 = match &sb.abi {
+        Abi::Plain { feed, rows, .. } => match feed.call(&mut sb.store, (off, lines.len() as u32)) {
+            Ok(_) => match rows.call(&mut sb.store, ()) {
+                Ok(rows) => rows as i64,
+                Err(_) => -4,
+            },
+            Err(_) => -5,
         },
-        Err(_) => -5,
+        Abi::Handle { handle, feed, rows, .. } => {
+            match feed.call(&mut sb.store, (*handle, off, lines.len() as u32)) {
+                Ok(_) => match rows.call(&mut sb.store, (*handle,)) {
+                    Ok(rows) => rows as i64,
+                    Err(_) => -4,
+                },
+                Err(_) => -5,
+            }
+        }
+    };
+    // Log the first non-empty feed only: kernel log lines drain into the
+    // klog ring and would otherwise feed themselves.
+    if rows > 0 && !LOGGED.swap(true, Ordering::Relaxed) {
+        crate::log::puts("wasm: +");
+        crate::log::dec64(rows as u64);
+        crate::log::puts(" rows, total ");
+        crate::log::dec64(rows as u64);
+        crate::log::putc(b'\n');
     }
+    rows
 }
 
 
@@ -166,13 +269,16 @@ pub fn dump(buf: &mut [u8]) -> i64 {
     let Some(sb) = sb.as_mut() else {
         return -1;
     };
-    let off = match sb.scratch.call(&mut sb.store, ()) {
-        Ok(off) => off as u32,
-        Err(_) => return -2,
-    };
-    let n = match sb.dump.call(&mut sb.store, (off, buf.len() as u32)) {
-        Ok(n) => n,
-        Err(_) => return -3,
+    let off = sb.scratch_off;
+    let n: i64 = match &sb.abi {
+        Abi::Plain { dump, .. } => match dump.call(&mut sb.store, (off, buf.len() as u32)) {
+            Ok(n) => n,
+            Err(_) => return -3,
+        },
+        Abi::Handle { handle, dump, .. } => match dump.call(&mut sb.store, (*handle, off, buf.len() as u32)) {
+            Ok(n) => n,
+            Err(_) => return -3,
+        },
     };
     if n < 0 {
         return -4;
@@ -197,16 +303,19 @@ pub fn load(bytes: &[u8]) -> i64 {
     let Some(sb) = sb.as_mut() else {
         return -1;
     };
-    let off = match sb.scratch.call(&mut sb.store, ()) {
-        Ok(off) => off as u32,
-        Err(_) => return -2,
-    };
+    let off = sb.scratch_off;
     if sb.memory.write(&mut sb.store, off as usize, bytes).is_err() {
         return -3;
     }
-    match sb.load.call(&mut sb.store, (off, bytes.len() as u32)) {
-        Ok(rows) => rows as i64,
-        Err(_) => -4,
+    match &sb.abi {
+        Abi::Plain { load, .. } => match load.call(&mut sb.store, (off, bytes.len() as u32)) {
+            Ok(rows) => rows as i64,
+            Err(_) => -4,
+        },
+        Abi::Handle { handle, load, .. } => match load.call(&mut sb.store, (*handle, off, bytes.len() as u32)) {
+            Ok(rows) => rows as i64,
+            Err(_) => -4,
+        },
     }
 }
 
@@ -220,13 +329,16 @@ pub fn last_msg(buf: &mut [u8]) -> i64 {
     let Some(sb) = sb.as_mut() else {
         return -1;
     };
-    let off = match sb.scratch.call(&mut sb.store, ()) {
-        Ok(off) => off as u32,
-        Err(_) => return -2,
-    };
-    let n = match sb.last.call(&mut sb.store, (off, buf.len() as u32)) {
-        Ok(n) => n,
-        Err(_) => return -3,
+    let off = sb.scratch_off;
+    let n: i64 = match &sb.abi {
+        Abi::Plain { last, .. } => match last.call(&mut sb.store, (off, buf.len() as u32)) {
+            Ok(n) => n,
+            Err(_) => return -3,
+        },
+        Abi::Handle { handle, last, .. } => match last.call(&mut sb.store, (*handle, off, buf.len() as u32)) {
+            Ok(n) => n,
+            Err(_) => return -3,
+        },
     };
     if n < 0 {
         return -4;

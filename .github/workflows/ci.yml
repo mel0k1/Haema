@@ -33,6 +33,15 @@ jobs:
         run: mv build/libhaema_kernel.a build/haema-kernel.a
       - name: rust target
         run: rustup target add x86_64-unknown-none wasm32-unknown-unknown
+      - name: install blood toolchain (persistent guest for the ISO)
+        run: |
+          for i in 1 2 3 4 5; do curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && break; sleep 15; done
+          test -f install.sh
+          sh install.sh --root "$HOME/.blood-root"
+          echo "$HOME/.blood-root/bin" >> $GITHUB_PATH
+      - name: fetch jguest packages
+        run: blood pkg fetch
+        working-directory: wasm/jguest
       - name: build hare toolchain
         run: |
           sudo apt-get update

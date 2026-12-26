@@ -36,6 +36,12 @@ wasm:
 	@$(CARGO) build --release --target wasm32-unknown-unknown --manifest-path wasm/journal/Cargo.toml
 	@mkdir -p $(BUILD)
 	@cp wasm/journal/target/wasm32-unknown-unknown/release/journal.wasm $(BUILD)/journal.wasm
+	@if ( cd wasm/jguest && BLOOD_CPU=-mno-simd128 blood build haema.jguest.main --target wasm32 --emit cdylib -o ../../$(BUILD)/journal-blood.wasm >/dev/null 2>&1 ); then \
+		cp $(BUILD)/journal-blood.wasm $(BUILD)/journal.wasm; \
+		echo "guest: blood (persistent, handle-ABI)"; \
+	else \
+		echo "guest: rust (fallback)"; \
+	fi
 
 iso: boot userland wasm
 	@mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root/boot

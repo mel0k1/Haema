@@ -1,175 +1,262 @@
 namespace haema.jguest
 
-// freestanding Blood journal guest: the same row contract as the Rust
-// guest, backed by real bsqlite (SQLite). The open Database lives in a
-// std.hot box — Blood's persistent per-instance cell store — so rows
-// survive across export calls; the host passes the box handle back.
+// Persistent freestanding Blood journal guest. State: journal lines
+// "seq|level|source|message\n" kept in a std.hot box — Blood's
+// std.rt.cell-backed per-instance store (raw std.rt cell access is
+// host-internal, the box is the public surface over it). The box handle
+// cannot live inside the instance (Blood has no user statics), so
+// journal_init returns the handle to the host and every export takes it
+// as the first u64 argument; the kernel selects this handle-first ABI by
+// init's non-zero return.
 //
-// ABI: `[u8]` maps to (ptr, size_t) in the C ABI, so journal_feed(handle,
-// ptr, len) reads the payload from linear memory. Rows are lines
-// "source|message\n".
+// [u8] maps to (ptr, size_t) in the C ABI; all exports return i64.
+// Feed payload lines are "source|message\n"; state/dump/load lines are
+// "seq|level|source|message\n".
 
-priv fn split_src(line: [u8]) -> (str, str) {
-    let cut = line.len()
-    for i in 0..line.len() {
-        if line[i] == '|' {
-            cut = i
-            break
-        }
-    }
-    let src = std.bytes.to_str(line[0..cut]) ?? ""
-    let msg = std.bytes.to_str(line[cut + 1..line.len()]) ?? ""
-    (src, msg)
-}
+const STATE_MAGIC: u64 = 0x4a4f_5552
 
-priv fn insert_row(mut db: bsqlite.Database, line: [u8]) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    if line.len() == 0 {
-        return 0
-    }
-    let (src, msg) = split_src(line)
-    let seq = db.returning("SELECT COALESCE(MAX(seq), 0) FROM journal")?
-    let base: i64 = match seq.rows.len() {
-        0 => 0
-        _ => match seq.rows[0].vals[0].as_i64() {
-            .Some(v) => v
-            .None => 0
-        }
-    }
-    let params = [
-        bsqlite.OwnedVal.Int(base + 1),
-        bsqlite.OwnedVal.Int(0),
-        bsqlite.OwnedVal.text("info"),
-        bsqlite.OwnedVal.text(src),
-        bsqlite.OwnedVal.text(msg),
-    ]
-    let _ = db.exec_params(
-        "INSERT OR IGNORE INTO journal(seq, ts_ns, level, source, message) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params,
-    )?
-    1
-}
-
-@export("journal_feed")
-pub fn journal_feed(s: [u8]) -> i64 {
-    // Per-call: opens a fresh volume each call (Blood provide scope);
-    // persistent state between calls is a roadmap item.
-    provide { std.sys.MemFs } {
-        let opened = try bsqlite.Database.open_writer("/journal.db", "")
-        match move opened {
-            .Ok(db) => {
-                let r = match try feed_only(mut db, s) {
-                    .Ok(v) => v
-                    .Err(_) => -1
-                }
-                let _ = bsqlite.Database.close(move db)
-                r
+priv fn take_at(h: u64) -> Vec<u8> {
+    match std.hot.try_box_take<(u64, Vec<u8>)>(h) {
+        .Some(pair) => {
+            let (magic, bytes) = pair
+            if magic == STATE_MAGIC {
+                bytes
+            } else {
+                []
             }
-            .Err(_) => -1
         }
+        .None => []
     }
 }
 
-priv fn feed_only(mut db: bsqlite.Database, s: [u8]) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec(
-        "CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL UNIQUE, ts_ns INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL)",
-    )?
-    let added = 0i64
+priv fn put_at(h: u64, move bytes: Vec<u8>) {
+    std.hot.box_put<(u64, Vec<u8>)>(h, (STATE_MAGIC, move bytes))
+}
+
+// Last seq in the state, or 0 when empty.
+priv fn last_seq(bytes: [u8]) -> u64 {
+    let seq = 0u64
     let start = 0u64
-    for i in 0..s.len() {
-        if s[i] == '\n' {
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
             if i > start {
-                added += insert_row(mut db, s[start..i])?
+                let k = start
+                let v = 0u64
+                while k < i && bytes[k] != '|' {
+                    if bytes[k] >= '0' && bytes[k] <= '9' {
+                        v = v * 10u64 + (bytes[k] - '0').to_u64()
+                    }
+                    k += 1
+                }
+                if v > seq {
+                    seq = v
+                }
             }
             start = i + 1
         }
     }
-    if s.len() > start {
-        added += insert_row(mut db, s[start..s.len()])?
+    if bytes.len() > start {
+        let k = start
+        let v = 0u64
+        while k < bytes.len() && bytes[k] != '|' {
+            if bytes[k] >= '0' && bytes[k] <= '9' {
+                v = v * 10u64 + (bytes[k] - '0').to_u64()
+            }
+            k += 1
+        }
+        if v > seq {
+            seq = v
+        }
     }
-    added
+    seq
 }
 
-@export("journal_rows")
-pub fn journal_rows() -> i64 {
-    -1
+// Copy src into out starting at pos, bounded by out.len(); returns pos+n.
+priv fn copy_into(mut out: [u8], pos: u64, src: [u8]) -> u64 {
+    let i = 0u64
+    while i < src.len() {
+        if pos + i < out.len() {
+            out[pos + i] = src[i]
+        }
+        i += 1
+    }
+    pos + src.len()
 }
 
-@export("journal_last_msg")
-pub fn journal_last_msg(mut out: [u8]) -> i64 {
-    -1
+// Count non-empty lines.
+priv fn count_lines(bytes: [u8]) -> i64 {
+    let n = 0i64
+    let start = 0u64
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
+            if i > start {
+                n += 1
+            }
+            start = i + 1
+        }
+    }
+    if bytes.len() > start {
+        n += 1
+    }
+    n
 }
 
 @export("journal_init")
 pub fn journal_init() -> i64 {
-    -1
+    let h = std.hot.box_new<(u64, Vec<u8>)>((STATE_MAGIC, []))
+    h.to_i64()
 }
 
-@export("journal_roundtrip")
-pub fn journal_roundtrip(s: [u8], mut out: [u8]) -> i64 {
-    // One-shot feed+query over a fresh volume: proves real bsqlite
-    // (SQLite) runs freestanding under the wasm sandbox. Pack result:
-    // added * 1_000_000 + count * 1_000 + last_len.
-    provide { std.sys.MemFs } {
-        let opened = try bsqlite.Database.open_writer("/journal.db", "")
-        match move opened {
-            .Ok(db) => {
-                let r = match try roundtrip_guest(mut db, s, mut out) {
-                    .Ok(v) => v
-                    .Err(_) => -1
-                }
-                let _ = bsqlite.Database.close(move db)
-                r
-            }
-            .Err(_) => -1
+priv fn append_u64(mut v: Vec<u8>, x: u64) -> () {
+    let buf = [0u8; 20]
+    let i = 20u64
+    if x == 0u64 {
+        i = 19u64
+        buf[19] = '0'
+    } else {
+        let y = x
+        while y > 0u64 {
+            i -= 1
+            buf[i] = '0' + (y % 10u64).to_u8()
+            y /= 10u64
         }
+    }
+    while i < 20u64 {
+        let _ = v.push(buf[i])
+        i += 1
     }
 }
 
-priv fn roundtrip_guest(mut db: bsqlite.Database, s: [u8], mut out: [u8]) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
-    let _ = db.exec(
-        "CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL UNIQUE, ts_ns INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL)",
-    )?
+@export("journal_feed")
+pub fn journal_feed(handle: u64, s: [u8]) -> i64 {
+    // full feed body as a probe: parse + append + put
+    let bytes = take_at(handle)
+    let seq = last_seq(bytes)
+    let out: Vec<u8> = bytes.clone()
     let added = 0i64
     let start = 0u64
     for i in 0..s.len() {
         if s[i] == '\n' {
             if i > start {
-                added += insert_row(mut db, s[start..i])?
+                let line = s[start..i]
+                let cut = line.len()
+                for j in 0..line.len() {
+                    if line[j] == '|' {
+                        cut = j
+                        break
+                    }
+                }
+                let src = line[0..cut]
+                let msg = line[cut + 1..line.len()]
+                append_u64(mut out, seq + 1u64)
+                let _ = out.push('|')
+                let _ = out.push('0')
+                let _ = out.push('|')
+                let k = 0u64
+                while k < src.len() {
+                    let _ = out.push(src[k])
+                    k += 1
+                }
+                let _ = out.push('|')
+                let k = 0u64
+                while k < msg.len() {
+                    let _ = out.push(msg[k])
+                    k += 1
+                }
+                let _ = out.push('\n')
+                seq += 1u64
+                added += 1
             }
             start = i + 1
         }
     }
     if s.len() > start {
-        added += insert_row(mut db, s[start..s.len()])?
+        added += 1
     }
-    let rs = db.returning("SELECT COUNT(*) FROM journal")?
-    let count: i64 = match rs.rows.len() {
-        0 => 0
-        _ => match rs.rows[0].vals[0].as_i64() {
-            .Some(v) => v
-            .None => 0
+    put_at(handle, move out)
+    added
+}
+
+
+@export("journal_rows")
+pub fn journal_rows(handle: u64) -> i64 {
+    let bytes = take_at(handle)
+    let n = count_lines(bytes)
+    put_at(handle, move bytes)
+    n
+}
+
+@export("journal_last_msg")
+pub fn journal_last_msg(handle: u64, mut out: [u8]) -> i64 {
+    let bytes = take_at(handle)
+    // last line is "seq|level|src|msg": answer "src|msg"
+    let end = bytes.len()
+    let n = 0u64
+    let pipes = 0u64
+    let start = 0u64
+    let line_start = 0u64
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
+            line_start = start
+            end = i
+            start = i + 1
         }
     }
-    let tail = db.returning(
-        "SELECT source || '|' || message FROM journal ORDER BY id DESC LIMIT 1",
-    )?
-    let lastlen: i64 = match tail.rows.len() {
-        0 => 0
-        _ => {
-            let msg: str = match tail.rows[0].vals[0].as_str() {
-                .Some(v) => v
-                .None => ""
+    if bytes.len() > start {
+        line_start = start
+        end = bytes.len()
+    }
+    if end > line_start {
+        let p2 = end
+        let p3 = end
+        let k = line_start
+        while k < end {
+            if bytes[k] == '|' {
+                if pipes == 0u64 {
+                    pipes += 1u64
+                } else if pipes == 1u64 {
+                    p2 = k
+                    pipes += 1u64
+                } else {
+                    p3 = k
+                    break
+                }
             }
-            let cap: u64 = if msg.len() < out.len() { msg.len() } else { out.len() }
+            k += 1
+        }
+        if p3 < end {
+            // "src|msg" = bytes[p2+1 .. end]
+            let n2 = end - p2 - 1u64
             let i = 0u64
-            while i < cap {
-                out[i] = msg.byte(i)
+            while i < n2 {
+                if i < out.len() {
+                    out[i] = bytes[p2 + 1 + i]
+                }
                 i += 1
             }
-            cap.to_i64()
+            n = n2
         }
     }
-    added * 1000000 + count * 1000 + lastlen
+    put_at(handle, move bytes)
+    n.to_i64()
+}
+
+@export("journal_dump")
+pub fn journal_dump(handle: u64, mut out: [u8]) -> i64 {
+    let bytes = take_at(handle)
+    let pos = copy_into(mut out, 0u64, bytes)
+    put_at(handle, move bytes)
+    pos.to_i64()
+}
+
+@export("journal_load")
+pub fn journal_load(handle: u64, s: [u8]) -> i64 {
+    let n = count_lines(s)
+    let bytes = take_at(handle)
+    let out: Vec<u8> = std.Vec.with_capacity_u8(s.len())
+    std.Vec.push_bytes(mut out, s)
+    put_at(handle, move out)
+    n
 }
 
 pub fn main() -> u64 {
