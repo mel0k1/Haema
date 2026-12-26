@@ -366,16 +366,18 @@ test "wire batches land in the journal" {
 
 @tag("host-effects")
 test "jsonl backup writes entries through pkg log file" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.Log.Null, log.File(log.File.Config { path: "/var/log/klog.jsonl", min_level: .Trace, create_parent_dir: true }) } {
-        let entries: Vec<Entry> = []
-        entries.push(parse_line("vfsd: ramfs up", 0, 0))
-        entries.push(parse_line("cpu fault err 0x38", 1, 0))
-        let j = Journal.new()
-        let db = bsqlite.Database.open_writer("/journal.db", "")?
-        defer bsqlite.Database.close(move db)
-        j.prepare(mut db)?
-        j.flush_backed(mut db, entries)?
-        assert j.flushed() == 2
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { std.Log.Null, log.File(log.File.Config { path: "/var/log/klog.jsonl", min_level: .Trace, create_parent_dir: true }) } {
+            let entries: Vec<Entry> = []
+            entries.push(parse_line("vfsd: ramfs up", 0, 0))
+            entries.push(parse_line("cpu fault err 0x38", 1, 0))
+            let j = Journal.new()
+            let db = bsqlite.Database.open_writer("/journal.db", "")?
+            defer bsqlite.Database.close(move db)
+            j.prepare(mut db)?
+            j.flush_backed(mut db, entries)?
+            assert j.flushed() == 2
+        }
         let raw = std.sys.Fs.read("/var/log/klog.jsonl")?
         assert raw.len() > 0
         let found: bool = false
@@ -391,5 +393,5 @@ test "jsonl backup writes entries through pkg log file" {
         }
         assert found
         assert faults >= 2
+        }
     }
-}
