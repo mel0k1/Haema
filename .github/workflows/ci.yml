@@ -89,6 +89,8 @@ jobs:
           echo "$HOME/.blood-root/bin" >> $GITHUB_PATH
       - name: install clang for native tests
         run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: fetch pinned packages
+        run: blood pkg fetch
       - run: blood check
         working-directory: servers
       - run: blood test --engine vm
