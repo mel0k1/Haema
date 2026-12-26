@@ -8,6 +8,16 @@ const SYS_EXIT: u64 = 7;
 const SYS_KLOG: u64 = 8;
 const SYS_KLOG_READ: u64 = 9;
 const SYS_YIELD: u64 = 4;
+const SYS_SEND: u64 = 6;
+const SYS_WHOIS: u64 = 10;
+
+/// Journal mailbox service id for S_WHOIS.
+const WHO_JOURNAL: u64 = 2;
+
+/// Wire tags matching haema.protocol (5-word frames, kernel ipc::Message).
+const WIRE_BATCH: u64 = 0xa11ce_ba7c;
+const WIRE_DATA: u64 = 0xda7a_0001;
+const CHUNK: usize = 32;
 
 fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     let ret: i64;
@@ -51,12 +61,57 @@ extern "C" fn _start() -> ! {
     run()
 }
 
+fn pack64(b: &[u8], at: usize) -> u64 {
+    let mut w = 0u64;
+    for j in 0..8 {
+        let byte = if at + j < b.len() { b[at + j] } else { 0 };
+        w |= (byte as u64) << (j * 8);
+    }
+    w
+}
+
+/// Sends one batch as a header frame plus ceil(len/32) data frames. Every
+/// frame is retried until the mailbox ring accepts it, so a batch is never
+/// torn: the receiver sees whole batches only, in send order.
+fn send_frames(mbox: u64, batch_no: u64, data: &[u8]) {
+    let n = ((data.len() + CHUNK - 1) / CHUNK) as u64;
+    let h = [WIRE_BATCH, batch_no, data.len() as u64, n, 0];
+    while sys(SYS_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
+        sys(SYS_YIELD, 0, 0, 0);
+    }
+    let mut off = 0usize;
+    while off < data.len() {
+        let f = [
+            WIRE_DATA,
+            pack64(data, off),
+            pack64(data, off + 8),
+            pack64(data, off + 16),
+            pack64(data, off + 24),
+        ];
+        while sys(SYS_SEND, mbox, f.as_ptr() as u64, 0) < 0 {
+            sys(SYS_YIELD, 0, 0, 0);
+        }
+        off += CHUNK;
+    }
+}
+
 fn run() -> ! {
     klog(b"klogd: ring reader up\n");
     let mut buf = [0u8; 512];
     let mut drained: u64 = 0;
     let mut batches: u64 = 0;
+    let mut journaled: u64 = 0;
+    let mut mbox: u64 = 0;
     loop {
+        if mbox == 0 {
+            let w = sys(SYS_WHOIS, WHO_JOURNAL, 0, 0);
+            if w <= 0 {
+                sys(SYS_YIELD, 0, 0, 0);
+                continue;
+            }
+            mbox = w as u64;
+            klog(b"klogd: journal mailbox found\n");
+        }
         let n = sys(SYS_KLOG_READ, buf.as_mut_ptr() as u64, 512, 0);
         if n <= 0 {
             sys(SYS_YIELD, 0, 0, 0);
@@ -64,9 +119,13 @@ fn run() -> ! {
         }
         drained += n as u64;
         batches += 1;
+        send_frames(mbox, batches, &buf[..n as usize]);
+        journaled += n as u64;
         if batches % 100 == 1 {
             klog(b"klogd: drained ");
             put_dec(drained);
+            klog(b" bytes, journaled ");
+            put_dec(journaled);
             klog(b" bytes\n");
         }
     }

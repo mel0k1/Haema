@@ -30,6 +30,7 @@ userland:
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-vfsd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/vfsd/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-hello.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/hello/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-klogd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/klogd/Cargo.toml
+	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-kjournal.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/kjournal/Cargo.toml
 
 iso: boot userland
 	@mkdir -p $(LIMINE_DIR) $(BUILD)/iso-root/boot
@@ -39,6 +40,7 @@ iso: boot userland
 	@cp userland/vfsd/target/$(TARGET)/release/vfsd $(BUILD)/iso-root/boot/vfsd
 	@cp userland/hello/target/$(TARGET)/release/hello $(BUILD)/iso-root/boot/hello
 	@cp userland/klogd/target/$(TARGET)/release/klogd $(BUILD)/iso-root/boot/klogd
+	@cp userland/kjournal/target/$(TARGET)/release/kjournal $(BUILD)/iso-root/boot/kjournal
 	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios-cd.bin $(BUILD)/iso-root/
@@ -50,5 +52,5 @@ run: iso
 	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -display none -serial stdio
 
 clean:
-	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target
+	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target
 

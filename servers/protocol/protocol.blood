@@ -74,3 +74,152 @@ test "replies" {
     let bad = Message.reply_err(6, .NotFound)
     assert bad.arg == 2
 }
+
+/// Raw 5-word IPC frame — byte-for-byte what the kernel mailbox ring
+/// carries (kernel ipc::Message.words). klogd sends kernel-ring batches
+/// as a header frame followed by data frames; kjournal reassembles them.
+@derive(Copy, Eq) pub struct Frame {
+    pub words: [u64; 5],
+}
+
+/// Header frame tag.
+pub const WIRE_BATCH: u64 = 0xa11ce_ba7c
+
+/// Data frame tag.
+pub const WIRE_DATA: u64 = 0xda7a_0001
+
+/// Payload bytes per data frame: words[1..5], little-endian.
+pub const WIRE_CHUNK: u64 = 32
+
+/// A reassembled klog batch: the batch number assigned by the sender and
+/// the raw serial bytes it drained from the kernel ring.
+@derive(Eq, Show) pub struct Batch {
+    pub batch_no: u64,
+    pub total: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Header frame: `[WIRE_BATCH, batch_no, total_bytes, n_data, 0]`.
+pub fn Frame.header(batch_no: u64, total_bytes: u64, n_data: u64) -> Frame {
+    Frame { words: [WIRE_BATCH, batch_no, total_bytes, n_data, 0] }
+}
+
+/// Data frame packing up to 32 bytes little-endian into words[1..5].
+/// Short tails are zero-padded; the reassembler cuts at `total`.
+pub fn Frame.data(move chunk: Vec<u8>) -> Frame fails { haema.protocol.Err } {
+    if chunk.len() > WIRE_CHUNK {
+        fail .BadArg
+    }
+    let buf: Vec<u8> = []
+    for i in 0..WIRE_CHUNK {
+        buf.push(0u8)
+    }
+    for i in 0..chunk.len() {
+        buf[i] = chunk[i]
+    }
+    let words = [WIRE_DATA, 0, 0, 0, 0]
+    for k in 0..4 {
+        let w: u64 = 0
+        for j in 0..8 {
+            w = w | (buf[k * 8 + j].to_u64() << (j * 8))
+        }
+        words[k + 1] = w
+    }
+    Frame { words }
+}
+
+/// Reassembles a frame run — a header frame followed by its data frames —
+/// back into the sender's batch. Frame order must match the send order,
+/// which the kernel mailbox FIFO guarantees.
+pub fn Frame.run(move frames: Vec<Frame>) -> Batch fails { haema.protocol.Err } {
+    if frames.len() == 0 {
+        fail .Empty
+    }
+    let h = frames[0]
+    if h.words[0] != WIRE_BATCH {
+        fail .BadArg
+    }
+    if h.words[3] != frames.len() - 1 {
+        fail .BadArg
+    }
+    let bytes: Vec<u8> = []
+    for i in 1..frames.len() {
+        let f = frames[i]
+        if f.words[0] != WIRE_DATA {
+            fail .BadArg
+        }
+        for k in 1..5 {
+            let w = f.words[k]
+            for j in 0..8 {
+                bytes.push(((w >> (j * 8)) & 0xff).to_u8())
+            }
+        }
+    }
+    if bytes.len() < h.words[2] {
+        fail .BadArg
+    }
+    let cut: Vec<u8> = bytes[0..h.words[2]].to_vec()
+    Batch { batch_no: h.words[1], total: h.words[2], bytes: cut }
+}
+
+/// Splits a drained serial batch into non-empty lines (the kernel ring is
+/// plain text separated by \\n).
+pub fn lines_of(move bytes: Vec<u8>) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' {
+            if i > start {
+                out.push(bytes_to_str(bytes[start..i].to_vec()))
+            }
+            start = i + 1
+        }
+    }
+    if bytes.len() > start {
+        out.push(bytes_to_str(bytes[start..bytes.len()].to_vec()))
+    }
+    out
+}
+
+priv fn bytes_to_str(move b: Vec<u8>) -> str {
+    let s: str = ""
+    for i in 0..b.len() {
+        s.push_byte(b[i])
+    }
+    s
+}
+
+test "wire frames round trip" {
+    let bytes: Vec<u8> = []
+    for i in 0..48 {
+        bytes.push((i % 251).to_u8())
+    }
+    let frames: Vec<Frame> = []
+    frames.push(Frame.header(7, 48, 2))
+    frames.push(Frame.data(bytes[0..32].to_vec())?)
+    frames.push(Frame.data(bytes[32..48].to_vec())?)
+    let got = Frame.run(frames)?
+    assert got.batch_no == 7 && got.total == 48 && got.bytes == bytes
+}
+
+test "wire run rejects bad frames" {
+    let frames: Vec<Frame> = []
+    frames.push(Frame.header(1, 40, 2))
+    frames.push(Frame.data([])?)
+    let bad = try Frame.run(frames)
+    assert bad is .Err(.BadArg)
+
+    let empty: Vec<Frame> = []
+    let none = try Frame.run(empty)
+    assert none is .Err(.Empty)
+}
+
+test "lines of a drained batch" {
+    let text: str = "vfsd: ramfs up\nhello: ring 3 syscall ok\n"
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() {
+        bytes.push(text.byte(i))
+    }
+    let ls = lines_of(bytes)
+    assert ls.len() == 2 && ls[0] == "vfsd: ramfs up" && ls[1] == "hello: ring 3 syscall ok"
+}

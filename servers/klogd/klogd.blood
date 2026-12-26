@@ -88,11 +88,12 @@ pub struct Journal {
     priv batch: u64,
     priv flushed: u64,
     priv last_seq: u64,
+    priv next_seq: u64,
 }
 
 /// Empty journal with the default batch size.
 pub fn Journal.new() -> Journal {
-    Journal { pending: [], batch: BATCH, flushed: 0, last_seq: 0 }
+    Journal { pending: [], batch: BATCH, flushed: 0, last_seq: 0, next_seq: 0 }
 }
 
 /// Creates the journal schema on `db` and resumes the sequence from the
@@ -183,6 +184,37 @@ pub fn Journal.flushed(j: Journal) -> u64 {
 /// Highest sequence number persisted (re-read from the meta table on prepare).
 pub fn Journal.last_seq(j: Journal) -> u64 {
     j.last_seq
+}
+
+/// Next sequence number for lines arriving over the wire.
+pub fn Journal.next_seq(j: Journal) -> u64 {
+    j.next_seq
+}
+
+/// Decodes a wire batch (header + data frames, see haema.protocol) and
+/// appends its lines as entries. Wire frames carry no timestamps; entries
+/// get ts_ns 0 and continue the journal sequence.
+pub fn Journal.ingest_wire(mut j: Journal, move frames: Vec<haema.protocol.Frame>) -> () fails { haema.protocol.Err } {
+    let batch = haema.protocol.Frame.run(frames)?
+    let lines = haema.protocol.lines_of(batch.bytes)
+    let entries: Vec<Entry> = []
+    for i in 0..lines.len() {
+        entries.push(parse_line(lines[i], j.next_seq + i, 0))
+    }
+    j.next_seq += lines.len()
+    j.ingest(entries)
+}
+
+/// Flushes one bsqlite batch and re-emits the same entries at their levels,
+/// so a pkg/log `File` layer on the active `std.Log` stack appends the JSONL
+/// insurance copy. The JSONL is write-through: it always sees every entry,
+/// even a flush that stays pending or fails.
+pub fn Journal.flush_backed(mut j: Journal, mut db: bsqlite.Database, move entries: Vec<Entry>) -> () needs { std.sys.Fs, std.Log } fails { haema.protocol.Err } {
+    j.ingest(entries.clone())
+    j.flush(mut db)?
+    for i in 0..entries.len() {
+        emit_line(entries[i])
+    }
 }
 
 priv fn has_any(s: str, a: str, b: str, c: str) -> bool {
@@ -300,5 +332,64 @@ test "partial batch stays pending until flush" {
     assert rs.rows[0].vals[0].as_i64() is .Some(0)
     j.flush(mut db)?
     assert j.flushed() == 5
+    }
+}
+
+@tag("host-effects")
+test "wire batches land in the journal" {
+    provide { std.sys.MemFs } {
+        let text: str = "vfsd: ramfs up\nklogd: drained 64 bytes"
+        let bytes: Vec<u8> = []
+        for i in 0..text.len() {
+            bytes.push(text.byte(i))
+        }
+        let frames: Vec<haema.protocol.Frame> = []
+        frames.push(haema.protocol.Frame.header(0, text.len(), 2))
+        frames.push(haema.protocol.Frame.data(bytes[0..32].to_vec())?)
+        frames.push(haema.protocol.Frame.data(bytes[32..text.len()].to_vec())?)
+
+        let j = Journal.new()
+        let db = bsqlite.Database.open_writer("/journal.db", "")?
+        defer bsqlite.Database.close(move db)
+        j.prepare(mut db)?
+        j.ingest_wire(frames)?
+        assert j.pending() == 2 && j.next_seq() == 2
+        assert j.last_seq() == 0
+        j.flush(mut db)?
+        assert j.flushed() == 2 && j.last_seq() == 2
+        let rs = (try db.returning("SELECT source, message FROM journal ORDER BY id"))?
+        assert rs.rows.len() == 2
+        assert rs.rows[0].vals[0].as_str() is .Some("vfsd") && rs.rows[1].vals[0].as_str() is .Some("klogd")
+        assert rs.rows[0].vals[1].as_str() is .Some("ramfs up")
+    }
+}
+
+@tag("host-effects")
+test "jsonl backup writes entries through pkg log file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.Log.Null, log.File(log.File.Config { path: "/var/log/klog.jsonl", min_level: .Trace, create_parent_dir: true }) } {
+        let entries: Vec<Entry> = []
+        entries.push(parse_line("vfsd: ramfs up", 0, 0))
+        entries.push(parse_line("cpu fault err 0x38", 1, 0))
+        let j = Journal.new()
+        let db = bsqlite.Database.open_writer("/journal.db", "")?
+        defer bsqlite.Database.close(move db)
+        j.prepare(mut db)?
+        j.flush_backed(mut db, entries)?
+        assert j.flushed() == 2
+        let raw = std.sys.Fs.read("/var/log/klog.jsonl")?
+        assert raw.len() > 0
+        let found: bool = false
+        let faults: u64 = 0
+        for i in 0..raw.len() - 4 {
+            let ok = raw[i] == 'v' && raw[i + 1] == 'f' && raw[i + 2] == 's' && raw[i + 3] == 'd'
+            if ok {
+                found = true
+            }
+            if raw[i] == '\n' {
+                faults += 1
+            }
+        }
+        assert found
+        assert faults >= 2
     }
 }

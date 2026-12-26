@@ -55,14 +55,18 @@ pub fn spawn_all() {
     }
     let vfsd = spawn_image(0, CAP_IPC | CAP_KLOG);
     let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG);
-    let klogd = if n > 2 { spawn_image(2, CAP_KLOG) } else { 0 };
+    let klogd = if n > 2 { spawn_image(2, CAP_KLOG | CAP_IPC) } else { 0 };
+    let kjournal = if n > 3 { spawn_image(3, CAP_IPC | CAP_VFS | CAP_KLOG) } else { 0 };
     syscall::set_vfs_box(sched::task_mbox(vfsd));
+    syscall::set_journal_box(sched::task_mbox(kjournal));
     log::puts("elf: vfsd task ");
     log::dec64(vfsd);
     log::puts(" hello task ");
     log::dec64(hello);
     log::puts(" klogd task ");
     log::dec64(klogd);
+    log::puts(" kjournal task ");
+    log::dec64(kjournal);
     log::putc(b'\n');
 }
 

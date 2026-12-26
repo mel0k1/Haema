@@ -72,6 +72,8 @@ jobs:
           grep -q "vfsd: ramfs up" serial.log
           grep -q "Haema 0.3: vfsd serves files from ring 3" serial.log
           grep -q "hello: ring 3 syscall ok" serial.log
+          grep -q "kjournal: log file open" serial.log
+          grep -q "kjournal: .* lines into /var/log/klog.jsonl" serial.log
       - uses: actions/upload-artifact@v4
         with:
           name: haema-iso

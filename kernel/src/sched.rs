@@ -27,6 +27,11 @@ pub struct Task {
     pub mbox: u64,
     pub caps: u64,
     pub sysc: bool,
+    /// Messages pulled off the mailbox while waiting for a different reply
+    /// (vfs_roundtrip); delivered first by the next S_RECV. A plain Copy
+    /// ring plus a count: garbage tail bytes are harmless by construction.
+    pub pending: [crate::ipc::Message; 64],
+    pub pending_len: usize,
 }
 
 const READY: u8 = 0;
@@ -104,6 +109,8 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64)
         mbox,
         caps,
         sysc: false,
+        pending: [const { crate::ipc::Message { words: [0; 5] } }; 64],
+        pending_len: 0,
     });
     s.push(id);
     id
@@ -186,6 +193,61 @@ pub fn task_mbox(id: u64) -> u64 {
         Some(t) => t.mbox,
         None => 0,
     }
+}
+
+/// Stashes a message that S_RECV did not want (vfs_roundtrip); the next
+/// S_RECV hands it back before touching the mailbox again. Full stash
+/// drops the message — the kernel ring is the source of truth, klogd
+/// batches re-send in order anyway.
+pub fn stash_current(m: crate::ipc::Message) {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    let t = s.get(cur);
+    if t.pending_len < 64 {
+        t.pending[t.pending_len] = m;
+        t.pending_len += 1;
+    }
+}
+
+/// Takes the oldest stashed message, if any.
+pub fn take_pending_current() -> Option<crate::ipc::Message> {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    let t = s.get(cur);
+    if t.pending_len == 0 {
+        return None;
+    }
+    let m = t.pending[0];
+    let mut i = 1;
+    while i < t.pending_len {
+        t.pending[i - 1] = t.pending[i];
+        i += 1;
+    }
+    t.pending_len -= 1;
+    Some(m)
+}
+
+/// Takes a stashed REPLY_MAGIC message, if the stash holds one, without
+/// touching the other stashed frames.
+pub fn take_reply_current() -> Option<crate::ipc::Message> {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    let t = s.get(cur);
+    let mut i = 0;
+    while i < t.pending_len {
+        if t.pending[i].words[0] == crate::syscall::REPLY_MAGIC {
+            let m = t.pending[i];
+            let mut j = i + 1;
+            while j < t.pending_len {
+                t.pending[j - 1] = t.pending[j];
+                j += 1;
+            }
+            t.pending_len -= 1;
+            return Some(m);
+        }
+        i += 1;
+    }
+    None
 }
 
 pub fn current_mbox() -> u64 {
@@ -276,10 +338,14 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
 
 pub fn yield_handler(frame: *mut u64) -> u64 {
     let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
-    // Wake raced ahead of the block: the reply is already queued, so the
-    // task must not block — resume it and let recv() re-check the queue.
-    if mbox != 0 && ipc::try_recv(mbox).is_some() {
-        return 0;
+    // Wake raced ahead of the block: a message is already queued, so the
+    // task must not block. Pop it into the task's stash and resume: the
+    // next S_RECV hands it back first (try_recv would otherwise drop it).
+    if mbox != 0 {
+        if let Some(m) = ipc::try_recv(mbox) {
+            stash_current(m);
+            return 0;
+        }
     }
     let mut s = SCHED.lock();
     pick_next(&mut s, frame, mbox)

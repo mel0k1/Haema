@@ -15,12 +15,13 @@ pub const S_SEND: u64 = 6;
 pub const S_EXIT: u64 = 7;
 pub const S_KLOG: u64 = 8;
 pub const S_KLOG_READ: u64 = 9;
+pub const S_WHOIS: u64 = 10;
 
 pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;
 pub const CAP_IPC: u64 = 1 << 2;
 
-const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
+pub const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 
 const E_PERM: u64 = 1;
 const E_INVAL: u64 = 2;
@@ -32,9 +33,14 @@ const PATH_MAX: u64 = 256;
 const IO_MAX: u64 = 65536;
 
 static VFS_MBOX: AtomicU64 = AtomicU64::new(0);
+static JOURNAL_MBOX: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_vfs_box(id: u64) {
     VFS_MBOX.store(id, Ordering::Relaxed);
+}
+
+pub fn set_journal_box(id: u64) {
+    JOURNAL_MBOX.store(id, Ordering::Relaxed);
 }
 
 fn neg(e: u64) -> u64 {
@@ -96,8 +102,10 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a1, (ipc::WORDS as u64) * 8) {
                 neg(E_INVAL)
             } else {
-                let mbox = sched::current_mbox();
-                let m = ipc::recv(mbox);
+                let m = match sched::take_pending_current() {
+                    Some(m) => m,
+                    None => ipc::recv(sched::current_mbox()),
+                };
                 unsafe {
                     for i in 0..ipc::WORDS {
                         core::ptr::write((a1 + (i as u64) * 8) as *mut u64, m.words[i]);
@@ -149,6 +157,17 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 log::ring_read(a1 as *mut u8, a2 as usize) as u64
             }
         }
+        S_WHOIS => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else {
+                match a1 {
+                    1 => VFS_MBOX.load(Ordering::Relaxed),
+                    2 => JOURNAL_MBOX.load(Ordering::Relaxed),
+                    _ => neg(E_INVAL),
+                }
+            }
+        }
         _ => neg(E_INVAL),
     };
     unsafe { *frame.add(15) = ret };
@@ -169,6 +188,12 @@ fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
         return neg(E_BUSY);
     }
     loop {
+        if let Some(m) = sched::take_reply_current() {
+            if m.words[2] != 0 {
+                return neg(m.words[2]);
+            }
+            return m.words[1];
+        }
         let m = ipc::recv(mbox);
         if m.words[0] == REPLY_MAGIC {
             if m.words[2] != 0 {
@@ -176,5 +201,6 @@ fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
             }
             return m.words[1];
         }
+        sched::stash_current(m);
     }
 }
