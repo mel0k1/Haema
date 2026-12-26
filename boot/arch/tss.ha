@@ -27,7 +27,7 @@ type tss = struct @packed {
         rsp0: u64,
         rsp1: u64,
         rsp2: u64,
-        res1: u64,
+        res1: u32,
         ist1: u64,
         ist2: u64,
         ist3: u64,

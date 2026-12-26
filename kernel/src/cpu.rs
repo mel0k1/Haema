@@ -23,7 +23,10 @@ const MSR_EFER_SCE: u64 = 1;
 const MSR_GS_BASE: u32 = 0xc0000101;
 const MSR_KERNEL_GS: u32 = 0xc0000102;
 
-const USER_CS: u64 = 0x28;
+// STAR[63:48] is a BASE, not the selector: sysret loads CS=(base+16)|3,
+// SS=(base+8)|3. With base 0x23 the task gets CS=0x33, SS/DS=0x2b (Linux
+// convention; our GDT keeps data at slot 5, code at slot 6).
+const USER_STAR_BASE: u64 = 0x23;
 const KERNEL_CS: u64 = 0x08;
 const SFMASK: u64 = 0x44700;
 
@@ -75,7 +78,7 @@ pub fn init() {
     let base = &CPU as *const CpuArea as u64;
     wrmsr(MSR_GS_BASE, base);
     wrmsr(MSR_KERNEL_GS, 0);
-    wrmsr(MSR_STAR, (USER_CS << 48) | (KERNEL_CS << 32));
+    wrmsr(MSR_STAR, (USER_STAR_BASE << 48) | (KERNEL_CS << 32));
     wrmsr(MSR_LSTAR, haema_syscall_entry as *const () as usize as u64);
     wrmsr(MSR_SFMASK, SFMASK);
     let efer = rdmsr(MSR_EFER) | MSR_EFER_SCE;
@@ -87,14 +90,19 @@ pub fn init() {
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_syscall_entry() -> ! {
     core::arch::naked_asm!(
+        // Mask the timer for the whole Ring0 window: IF is still set from
+        // Ring3 here, and a tick landing mid-epilogue would park the target
+        // task with a mid-frame rsp as its ctx. sysretq/iretq restore IF
+        // from rflags on the way out.
+        "cli",
         // GS is pinned to the CPU block in both rings, so no swapgs and no
         // parity to maintain across preemption. enter_task keeps gs:8 fresh.
         "mov qword ptr gs:0, rsp",
         "mov rsp, gs:8",
-        "push qword ptr 0x33",
+        "push qword ptr 0x2b",
         "push qword ptr gs:0",
         "push r11",
-        "push qword ptr 0x2b",
+        "push qword ptr 0x33",
         "push rcx",
         "push qword ptr 0x80",
         "push rax",
@@ -133,7 +141,7 @@ pub extern "C" fn haema_syscall_entry() -> ! {
         "pop rcx",
         "pop rbx",
         "pop rax",
-        "mov cx, 0x33",
+        "mov cx, 0x2b",
         "mov ds, cx",
         "mov es, cx",
         "mov rcx, [rsp+8]",
@@ -147,7 +155,7 @@ pub extern "C" fn haema_syscall_entry() -> ! {
         "mov rax, [rsp+136]",
         "test al, 3",
         "jz 2f",
-        "mov ax, 0x33",
+        "mov ax, 0x2b",
         "mov ds, ax",
         "mov es, ax",
         "2:",

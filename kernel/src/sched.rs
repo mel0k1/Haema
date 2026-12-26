@@ -16,8 +16,8 @@ const FRAME_SLOTS: usize = 22;
 const MAX_TASKS: usize = 8;
 const QUEUE_CAP: usize = 64;
 
-const USER_CS: u64 = 0x2b;
-const USER_SS: u64 = 0x33;
+const USER_CS: u64 = 0x33;
+const USER_SS: u64 = 0x2b;
 const USER_RFLAGS: u64 = 0x202;
 
 pub struct Task {
@@ -135,7 +135,7 @@ unsafe extern "C" fn enter_first(ctx: u64) -> ! {
         "mov rax, [rsp+136]",
         "test al, 3",
         "jz 9f",
-        "mov ax, 0x33",
+        "mov ax, 0x2b",
         "mov ds, ax",
         "mov es, ax",
         "9:",
