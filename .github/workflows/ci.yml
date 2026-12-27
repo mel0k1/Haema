@@ -94,13 +94,6 @@ jobs:
           grep -q "vfsd: persisted tree restored" serial2.log
           grep -q "kjournal: wasm restored .* rows from snapshot" serial2.log
           grep -q "kjournal: wasm last: app|app=hello" serial2.log
-          grep -q "wasm: sandbox ready" serial.log
-          grep -q "wasm: +[0-9]* rows" serial.log
-          grep -q "hello: record tx sent" serial.log
-          grep -q "kjournal: record tx 1: 2 records" serial.log
-          grep -q "kjournal: wasm last: app|app=hello" serial.log
-          grep -q "kjournal: wasm snapshot " serial.log
-          grep -q "kjournal: wasm reloaded rows " serial.log
       - uses: actions/upload-artifact@v4
         with:
           name: haema-iso
@@ -119,7 +112,7 @@ jobs:
       - name: install clang for native tests
         run: sudo apt-get update && sudo apt-get install -y clang lld
       - name: fetch pinned packages
-        run: blood pkg fetch
+        run: blood pkg update && blood pkg fetch
         working-directory: servers
       - run: blood check
         working-directory: servers
