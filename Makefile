@@ -66,7 +66,7 @@ persist:
 	@[ -f $(BUILD)/persist.img ] || dd if=/dev/zero of=$(BUILD)/persist.img bs=1M count=8
 
 run: iso persist
-	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -cdrom $(ISO) -display none -serial stdio
+	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -cdrom $(ISO) -display none -serial stdio -nic user,model=e1000
 
 clean:
 	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target wasm/journal/target

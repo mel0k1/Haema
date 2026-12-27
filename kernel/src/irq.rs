@@ -111,6 +111,7 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
     match vector {
         TIMER => {
             TICKS.fetch_add(1, Ordering::Relaxed);
+            crate::net::poll();
             lapic_eoi();
             sched::tick(frame)
         }

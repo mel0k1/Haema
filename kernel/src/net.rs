@@ -1,0 +1,377 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet, SocketStorage};
+use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
+use smoltcp::socket::tcp;
+use smoltcp::time::Instant;
+use smoltcp::wire::{EthernetAddress, HardwareAddress, IpCidr, Ipv4Address, Ipv4Cidr};
+use spin::Mutex;
+use crate::log;
+
+const NET_MMIO_VA: u64 = 0xffff_c000_0001_0000;
+const NET_DMA_VA: u64 = 0xffff_c000_0002_0000;
+const RX_N: usize = 32;
+const TX_N: usize = 8;
+const MTU: usize = 1514;
+
+static NET: Mutex<Option<Stack>> = Mutex::new(None);
+static NET_STATE: AtomicU64 = AtomicU64::new(0);
+static ECHO_BUF: Mutex<[u8; 2048]> = Mutex::new([0; 2048]);
+static mut RX_STOR: [u8; 8192] = [0; 8192];
+static mut TX_STOR: [u8; 8192] = [0; 8192];
+static mut STACK_STOR: [SocketStorage; 4] = [SocketStorage::EMPTY; 4];
+
+#[repr(C, align(8))]
+struct Txd {
+    addr: u64,
+    len: u16,
+    cso: u8,
+    cmd: u8,
+    sta: u8,
+    css: u8,
+    special: u16,
+}
+
+#[repr(C, align(8))]
+struct Rxd {
+    addr: u64,
+    len: u16,
+    csum: u16,
+    sta: u8,
+    err: u8,
+    special: u16,
+}
+
+struct Dev {
+    mmio: u64,
+    rx_desc: u64,
+    tx_desc: u64,
+    rx_desc_va: u64,
+    tx_desc_va: u64,
+    rx_buf: [u64; RX_N],
+    tx_buf: [u64; TX_N],
+    rx_va: [u64; RX_N],
+    tx_va: [u64; TX_N],
+    rx_idx: usize,
+    tx_idx: usize,
+}
+
+impl Dev {
+    fn rd(&self, off: u64) -> u32 {
+        unsafe { ((self.mmio + off) as *const u32).read_volatile() }
+    }
+
+    fn wr(&self, off: u64, v: u32) {
+        unsafe { ((self.mmio + off) as *mut u32).write_volatile(v) }
+    }
+
+    fn tx_desc(&self, i: usize) -> *mut Txd {
+        (self.tx_desc_va + (i * 16) as u64) as *mut Txd
+    }
+
+    fn rx_desc(&self, i: usize) -> *mut Rxd {
+        (self.rx_desc_va + (i * 16) as u64) as *mut Rxd
+    }
+}
+
+unsafe fn pci_read(off: u32) -> u32 {
+    unsafe {
+        Port::<u32>::new(0xcf8).write(0x8000_0000 | off);
+        Port::<u32>::new(0xcfc).read()
+    }
+}
+
+use x86_64::instructions::port::Port;
+
+unsafe fn pci_write(off: u32, v: u32) {
+    unsafe {
+        Port::<u32>::new(0xcf8).write(0x8000_0000 | off);
+        Port::<u32>::new(0xcfc).write(v);
+    }
+}
+
+fn find_nic() -> Option<(u32, u64)> {
+    for d in 0..32u32 {
+        let base = d << 11;
+        let id = unsafe { pci_read(base) };
+        if (id & 0xffff) == 0xffff {
+            continue;
+        }
+        if (id >> 16) == 0x100e && (id & 0xffff) == 0x8086 {
+            let bar = unsafe { pci_read(base | 0x10) } & 0xffff_fff0;
+            if bar != 0 {
+                let cmd = unsafe { pci_read(base | 0x04) };
+                unsafe { pci_write(base | 0x04, cmd | 0x7) };
+                return Some((base, bar as u64));
+            }
+        }
+    }
+    None
+}
+
+struct Stack {
+    dev: Dev,
+    iface: Interface,
+    sockets: SocketSet<'static>,
+    sock: SocketHandle,
+    banner: bool,
+}
+
+pub fn init() {
+    let Some((_base, bar)) = find_nic() else {
+        log::puts("net: no e1000\n");
+        return;
+    };
+    for p in 0..8u64 {
+        crate::mm::map_mmio(NET_MMIO_VA + p * 4096, bar + p * 4096);
+    }
+    let mut rx_pa = [0u64; RX_N];
+    let mut tx_pa = [0u64; TX_N];
+    let mut rx_va = [0u64; RX_N];
+    let mut tx_va = [0u64; TX_N];
+    let mut va = NET_DMA_VA;
+    let mut grab = |pa: &mut [u64], v: &mut [u64]| -> bool {
+        for i in 0..pa.len() {
+            let Some(p) = crate::mm::alloc_frame() else {
+                return false;
+            };
+            crate::mm::map_mmio(va, p);
+            pa[i] = p;
+            v[i] = va + 4096 - 2048;
+            va += 4096;
+        }
+        true
+    };
+    if !grab(&mut rx_pa, &mut rx_va) || !grab(&mut tx_pa, &mut tx_va) {
+        log::puts("net: dma alloc failed\n");
+        return;
+    }
+    let mut dev = Dev {
+        mmio: NET_MMIO_VA,
+        rx_desc: rx_pa[0],
+        tx_desc: tx_pa[0],
+        rx_desc_va: rx_va[0] - 2048,
+        tx_desc_va: tx_va[0] - 2048,
+        rx_buf: rx_pa,
+        tx_buf: tx_pa,
+        rx_va,
+        tx_va,
+        rx_idx: 0,
+        tx_idx: 0,
+    };
+    dev.wr(0x0000, 0x8000_0000);
+    dev.wr(0x0000, 0x60);
+    dev.wr(0x00d8, 0xffff_ffff);
+    let ral = dev.rd(0x5400);
+    let rah = dev.rd(0x5404);
+    let mut mac = [0u8; 6];
+    mac[0] = (ral & 0xff) as u8;
+    mac[1] = ((ral >> 8) & 0xff) as u8;
+    mac[2] = ((ral >> 16) & 0xff) as u8;
+    mac[3] = ((ral >> 24) & 0xff) as u8;
+    mac[4] = (rah & 0xff) as u8;
+    mac[5] = ((rah >> 8) & 0xff) as u8;
+    for i in 0..RX_N {
+        unsafe {
+            let d = dev.rx_desc(i);
+            (*d).addr = dev.rx_buf[i] + 2048;
+            (*d).sta = 0;
+        }
+    }
+    for i in 0..TX_N {
+        unsafe {
+            let d = dev.tx_desc(i);
+            (*d).sta = 0;
+            (*d).addr = dev.tx_buf[i] + 2048;
+        }
+    }
+    dev.wr(0x2800, rx_pa[0] as u32);
+    dev.wr(0x2804, (rx_pa[0] >> 32) as u32);
+    dev.wr(0x2808, (RX_N * 16) as u32);
+    dev.wr(0x2810, 0);
+    dev.wr(0x3800, tx_pa[0] as u32);
+    dev.wr(0x3804, (tx_pa[0] >> 32) as u32);
+    dev.wr(0x3808, (TX_N * 16) as u32);
+    dev.wr(0x3810, 0);
+    dev.wr(0x0400, 0x0004_00fa);
+    dev.wr(0x0100, 0x0003_801e);
+    let ral = (mac[0] as u32) | (mac[1] as u32) << 8 | (mac[2] as u32) << 16 | (mac[3] as u32) << 24;
+    dev.wr(0x5400, ral);
+    dev.wr(
+        0x5404,
+        (mac[4] as u32) | (mac[5] as u32) << 8 | 0x8000_0000,
+    );
+    dev.wr(0x2818, (RX_N - 1) as u32);
+    let eaddr = EthernetAddress(mac);
+    let cfg = Config::new(HardwareAddress::Ethernet(eaddr));
+    let mut iface = Interface::new(cfg, &mut dev, Instant::from_millis(0));
+    iface.update_ip_addrs(|a| {
+        if a.push(IpCidr::Ipv4(Ipv4Cidr::new(Ipv4Address::new(10, 0, 2, 15), 24))).is_err() {
+            log::puts("net: ip failed\n");
+        }
+    });
+    if iface
+        .routes_mut()
+        .add_default_ipv4_route(Ipv4Address::new(10, 0, 2, 2))
+        .is_err()
+    {
+        log::puts("net: route failed\n");
+        return;
+    }
+    let stor: &'static mut [SocketStorage] = unsafe {
+        core::slice::from_raw_parts_mut(
+            (&raw const STACK_STOR) as *mut SocketStorage,
+            4,
+        )
+    };
+    let mut sockets = SocketSet::new(stor);
+    let rx: &mut [u8] = unsafe { &mut *(&raw mut RX_STOR) };
+    let tx: &mut [u8] = unsafe { &mut *(&raw mut TX_STOR) };
+    let socket = tcp::Socket::new(tcp::SocketBuffer::new(rx), tcp::SocketBuffer::new(tx));
+    let sock = sockets.add(socket);
+    if sockets.get_mut::<tcp::Socket>(sock).listen(1234).is_err() {
+        log::puts("net: listen failed\n");
+        return;
+    }
+    let mut g = NET.lock();
+    *g = Some(Stack {
+        dev,
+        iface,
+        sockets,
+        sock,
+        banner: false,
+    });
+    NET_STATE.store(1, Ordering::Relaxed);
+    log::puts(" ip=10.0.2.15 echo tcp:1234\n");
+}
+
+pub fn poll() {
+    if NET_STATE.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let Some(mut g) = NET.try_lock() else {
+        return;
+    };
+    let Some(st) = g.as_mut() else {
+        return;
+    };
+    let now = Instant::from_millis(crate::irq::TICKS.load(Ordering::Relaxed) as i64);
+    st.iface.poll(now, &mut st.dev, &mut st.sockets);
+    let sock = st.sockets.get_mut::<tcp::Socket>(st.sock);
+    match sock.state() {
+        smoltcp::socket::tcp::State::Closed => {
+            let _ = sock.listen(1234);
+            st.banner = false;
+        }
+        smoltcp::socket::tcp::State::Established => {
+            if !st.banner {
+                let _ = sock.send_slice(b"haema net: tcp echo ready\n");
+                st.banner = true;
+                log::puts("net: echo conn\n");
+            }
+            let mut buf = ECHO_BUF.lock();
+            if let Ok(n) = sock.recv_slice(&mut buf[..]) {
+                if n > 0 {
+                    let _ = sock.send_slice(&buf[..n]);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+struct Rx<'a> {
+    buf: &'a mut [u8],
+    dev: &'a mut Dev,
+}
+
+impl RxToken for Rx<'_> {
+    fn consume<R, F>(self, f: F) -> R
+    where
+        F: FnOnce(&[u8]) -> R,
+    {
+        let r = f(&self.buf);
+        let idx = self.dev.rx_idx;
+        unsafe {
+            (*self.dev.rx_desc(idx)).sta = 0;
+            self.dev.wr(0x2818, idx as u32);
+        }
+        self.dev.rx_idx = (idx + 1) & (RX_N - 1);
+        r
+    }
+}
+
+struct Tx<'a> {
+    dev: *mut Dev,
+    _p: core::marker::PhantomData<&'a mut ()>,
+}
+
+impl TxToken for Tx<'_> {
+    fn consume<R, F>(self, len: usize, f: F) -> R
+    where
+        F: FnOnce(&mut [u8]) -> R,
+    {
+        let dev = unsafe { &mut *self.dev };
+        let idx = dev.tx_idx;
+        let next = (idx + 1) & (TX_N - 1);
+        let buf = unsafe { core::slice::from_raw_parts_mut(dev.tx_va[idx] as *mut u8, len) };
+        let r = f(buf);
+        unsafe {
+            let d = dev.tx_desc(idx);
+            (*d).len = len as u16;
+            (*d).cmd = 0x0b;
+            (*d).sta = 0;
+        }
+        dev.wr(0x3818, next as u32);
+        let mut spins = 0u32;
+        while unsafe { (*dev.tx_desc(idx)).sta } & 8 == 0 {
+            spins += 1;
+            if spins > 20_000_000 {
+                break;
+            }
+        }
+        dev.tx_idx = next;
+        r
+    }
+}
+
+impl Device for Dev {
+    type RxToken<'a> = Rx<'a> where Self: 'a;
+    type TxToken<'a> = Tx<'a> where Self: 'a;
+
+    fn receive(&mut self, _timestamp: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+        let d = self.rx_desc(self.rx_idx);
+        let sta = unsafe { (*d).sta };
+        if sta & 1 == 0 {
+            return None;
+        }
+        let len = unsafe { (*d).len } as usize;
+        if len == 0 || len > MTU {
+            unsafe {
+                (*d).sta = 0;
+                self.wr(0x2818, self.rx_idx as u32);
+            }
+            self.rx_idx = (self.rx_idx + 1) & (RX_N - 1);
+            return None;
+        }
+        let p = self.rx_va[self.rx_idx] as *mut u8;
+        let buf = unsafe { core::slice::from_raw_parts_mut(p, len) };
+        let d = self as *mut Dev;
+        Some((Rx { buf, dev: self }, Tx { dev: d, _p: core::marker::PhantomData }))
+    }
+
+    fn transmit(&mut self, _timestamp: Instant) -> Option<Self::TxToken<'_>> {
+        let d = self as *mut Dev;
+        Some(Tx {
+            dev: d,
+            _p: core::marker::PhantomData,
+        })
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut c = DeviceCapabilities::default();
+        c.medium = Medium::Ethernet;
+        c.max_transmission_unit = MTU;
+        c.max_burst_size = Some(1);
+        c
+    }
+}

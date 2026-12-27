@@ -12,6 +12,7 @@ mod irq;
 mod log;
 mod mem;
 mod mm;
+mod net;
 mod persist;
 mod sched;
 mod syscall;

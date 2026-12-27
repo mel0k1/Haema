@@ -114,6 +114,10 @@ pub fn alloc_stack(pages: u64) -> u64 {
     base
 }
 
+pub fn alloc_frame() -> Option<u64> {
+    VM.lock().as_mut().unwrap().frames.alloc()
+}
+
 pub fn map_mmio(va: u64, phys: u64) {
     VM.lock().as_mut().unwrap().map_frame(
         va,

@@ -9,6 +9,7 @@ pub fn run(info: &Handoff) -> ! {
     elf::init(info);
     crate::persist::init(info);
     crate::wasm::init(info.modules_len(), elf::module_bytes(4));
+    crate::net::init();
     elf::spawn_all();
     log::puts("init: dispatching userland\n");
     sched::dispatch();

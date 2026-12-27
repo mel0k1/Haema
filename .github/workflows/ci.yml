@@ -87,6 +87,7 @@ jobs:
           grep -q "kjournal: wasm snapshot .* bytes" serial1.log
           grep -q "kjournal: wasm reloaded rows" serial1.log
           grep -q "kjournal: wasm last: app|app=hello" serial1.log
+          grep -q "net: e1000 up" serial1.log
       - name: smoke test (boot 2, restore from snapshot)
         run: |
           timeout 180 make run > serial2.log || true
