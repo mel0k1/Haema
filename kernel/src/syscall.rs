@@ -24,7 +24,7 @@ pub const S_PERSIST_READ: u64 = 15;
 pub const S_PERSIST_WRITE: u64 = 16;
 
 /// Max bytes for sandbox snapshot/restore round-trips.
-const J_SNAP_MAX: u64 = 8192;
+const J_SNAP_MAX: u64 = 65536;
 
 pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;

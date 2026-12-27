@@ -7,7 +7,7 @@ pub struct Message {
     pub words: [u64; WORDS],
 }
 
-const CAP: usize = 64;
+const CAP: usize = 128;
 const MAX_BOXES: usize = 8;
 
 pub struct Mailbox {

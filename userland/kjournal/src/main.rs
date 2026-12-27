@@ -20,6 +20,7 @@ const SYS_JLAST: u64 = 14;
 const WIRE_BATCH: u64 = 0xa11ce_ba7c;
 const WIRE_DATA: u64 = 0xda7a_0001;
 const WIRE_TX: u64 = 0x7e1a_b1e7;
+const WIRE_IDLE: u64 = 0x1d1e_1d1e;
 const CHUNK: usize = 32;
 
 /// The ramfs append file served by vfsd.
@@ -76,8 +77,9 @@ static mut TX_WANT: u64 = 0;
 static mut TX_NO: u64 = 0;
 static mut FEED: [u8; 4096] = [0; 4096];
 static mut WASM_SEEN: bool = false;
-static mut SNAP: [u8; 8192] = [0; 8192];
 static mut SNAP_DONE: bool = false;
+static mut SNAP: [u8; 65536] = [0; 65536];
+static mut BACK: [u8; 65536] = [0; 65536];
 static mut TX_LAST_SEEN: bool = false;
 
 fn put(out: &mut [u8], pos: &mut usize, b: u8) {
@@ -399,35 +401,39 @@ fn restore_sandbox() {
 /// After the first non-empty feed: dump sandbox rows to the snapshot file,
 /// then read it back and reload it into the sandbox — the dump -> file ->
 /// load round-trip is the persistence contract, proven once at boot.
-fn snapshot_roundtrip() {
-    unsafe {
-        if SNAP_DONE {
-            return;
-        }
-        SNAP_DONE = true;
-    }
+fn snapshot_roundtrip(verbose: bool) {
+    // The dump must always track the journal, but prints only happen once
+    // (they re-enter the ring, so repeated verbose snapshots would loop).
     let snap = unsafe { &mut SNAP };
     let n = sys(SYS_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
     if n <= 0 {
-        klog(b"kjournal: wasm snapshot empty or failed\n");
+        if verbose {
+            klog(b"kjournal: wasm snapshot empty or failed\n");
+        }
         return;
     }
     let w = write_file(SNAP_PATH, &snap[..n as usize]);
     if w < 0 {
-        klog(b"kjournal: wasm snapshot write failed\n");
+        if verbose {
+            klog(b"kjournal: wasm snapshot write failed\n");
+        }
         return;
     }
-    klog(b"kjournal: wasm snapshot ");
-    put_klog_dec(n as u64);
-    klog(b" bytes\n");
-    let mut back = [0u8; 8192];
-    let n2 = read_file(SNAP_PATH, &mut back);
+    if verbose {
+        klog(b"kjournal: wasm snapshot ");
+        put_klog_dec(n as u64);
+        klog(b" bytes\n");
+    }
+    let back = unsafe { &mut BACK };
+    let n2 = read_file(SNAP_PATH, back);
     if n2 <= 0 {
-        klog(b"kjournal: wasm snapshot readback failed\n");
+        if verbose {
+            klog(b"kjournal: wasm snapshot readback failed\n");
+        }
         return;
     }
     let rows = sys(SYS_JLOAD, back.as_ptr() as u64, n2 as u64, 0);
-    if rows >= 0 {
+    if verbose && rows >= 0 {
         klog(b"kjournal: wasm reloaded rows ");
         put_klog_dec(rows as u64);
         klog(b"\n");
@@ -484,6 +490,13 @@ fn run() -> ! {
                     TX_WANT = m[3];
                 }
             }
+        } else if m[0] == WIRE_IDLE {
+            // kernel ring drained: refresh the snapshot quietly
+            unsafe {
+                if WASM_SEEN {
+                    snapshot_roundtrip(false);
+                }
+            }
         } else if m[0] == WIRE_DATA {
             unsafe {
                 let tag = CUR_TAG;
@@ -513,7 +526,6 @@ fn run() -> ! {
                             klog(b"kjournal: wasm added ");
                             put_klog_dec(added as u64);
                             klog(b"\n");
-                            snapshot_roundtrip();
                         }
                         if batches % 50 == 1 {
                             klog(b"kjournal: ");
@@ -545,6 +557,9 @@ fn run() -> ! {
                         put_klog_dec(n);
                         klog(b" records\n");
                         log_last_row();
+                        if WASM_SEEN {
+                            snapshot_roundtrip(true);
+                        }
                     }
                 }
             }

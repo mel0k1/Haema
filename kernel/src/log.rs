@@ -6,7 +6,7 @@ unsafe extern "C" {
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-const RING_CAP: usize = 4096;
+const RING_CAP: usize = 16384;
 
 /// Lock-free log ring: one writer (kernel log calls) and one reader (klogd
 /// via S_KLOG_READ). Indices grow monotonically; a slot belongs to whichever

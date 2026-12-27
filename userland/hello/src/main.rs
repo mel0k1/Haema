@@ -124,6 +124,17 @@ fn run() -> ! {
         b"hello: ring 3 syscall ok\n".as_ptr() as u64,
         25,
     );
+    // journal stress: 300 extra lines so the wasm snapshot outgrows the old
+    // 8 KiB cap and exercises the expanded snapshot/persist chain
+    let mut i: u64 = 0;
+    while i < 300 {
+        let mut s = *b"hello: stress line 000\n";
+        s[19] = b'0' + ((i / 100) % 10) as u8;
+        s[20] = b'0' + ((i / 10) % 10) as u8;
+        s[21] = b'0' + (i % 10) as u8;
+        klog(&s);
+        i += 1;
+    }
     sys(SYS_CLOSE, c as u64, 0, 0);
     send_record_tx();
     exit(0);

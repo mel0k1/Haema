@@ -25,7 +25,7 @@ fn main() {
     println!("guest {} bytes", bytes.len());
 
     let engine = wasmi::Engine::default();
-    let module = wasmi::Module::new(&engine, &mut &bytes[..]).expect("parse");
+    let module = wasmi::Module::new(&engine, &bytes[..]).expect("parse");
     let mut store = wasmi::Store::new(&engine, ());
     let linker = <wasmi::Linker<()>>::new(&engine);
     let inst = linker

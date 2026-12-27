@@ -10,7 +10,7 @@
 
 use core::panic::PanicInfo;
 
-const MAX_ROWS: usize = 256;
+const MAX_ROWS: usize = 1024;
 const SRC_MAX: usize = 16;
 const MSG_MAX: usize = 96;
 const SCRATCH_LEN: usize = 65536;

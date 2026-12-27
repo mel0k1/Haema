@@ -15,6 +15,7 @@ const STACK_PAGES: u64 = 16;
 const FRAME_SLOTS: usize = 22;
 const MAX_TASKS: usize = 8;
 const QUEUE_CAP: usize = 64;
+const PENDING_CAP: usize = 256;
 
 const USER_CS: u64 = 0x33;
 const USER_SS: u64 = 0x2b;
@@ -30,7 +31,7 @@ pub struct Task {
     /// Messages pulled off the mailbox while waiting for a different reply
     /// (vfs_roundtrip); delivered first by the next S_RECV. A plain Copy
     /// ring plus a count: garbage tail bytes are harmless by construction.
-    pub pending: [crate::ipc::Message; 64],
+    pub pending: [crate::ipc::Message; PENDING_CAP],
     pub pending_len: usize,
 }
 
@@ -109,7 +110,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64)
         mbox,
         caps,
         sysc: false,
-        pending: [const { crate::ipc::Message { words: [0; 5] } }; 64],
+        pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
         pending_len: 0,
     });
     s.push(id);
@@ -203,7 +204,7 @@ pub fn stash_current(m: crate::ipc::Message) {
     let mut s = SCHED.lock();
     let cur = s.current;
     let t = s.get(cur);
-    if t.pending_len < 64 {
+    if t.pending_len < PENDING_CAP {
         t.pending[t.pending_len] = m;
         t.pending_len += 1;
     }

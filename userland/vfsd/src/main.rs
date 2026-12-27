@@ -4,6 +4,7 @@
 use core::arch::asm;
 use core::panic::PanicInfo;
 
+const SYS_YIELD: u64 = 4;
 const SYS_RECV: u64 = 5;
 const SYS_SEND: u64 = 6;
 const SYS_KLOG: u64 = 8;
@@ -26,7 +27,8 @@ const KIND_CONSOLE: u64 = 1;
 const KIND_FILE: u64 = 2;
 const KIND_APPEND: u64 = 3;
 const KIND_SNAP: u64 = 4;
-const LOG_CAP: usize = 16384;
+const LOG_CAP: usize = 32768;
+const SNAP_CAP: usize = 65536;
 
 struct RamFile {
     name: &'static [u8],
@@ -55,11 +57,11 @@ static FILES: [RamFile; 4] = [
 /// Backing store of the append-mode journal file.
 static mut LOG_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
 static mut LOG_LEN: usize = 0;
-static mut SNAP_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
+static mut SNAP_BUF: [u8; SNAP_CAP] = [0; SNAP_CAP];
 static mut SNAP_LEN: usize = 0;
 
 /// Persisted-tree image staging buffer: magic + log + snapshot lengths.
-const PERSIST_CAP: usize = 65536;
+const PERSIST_CAP: usize = 131072;
 static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
 
 const TREE_MAGIC: u64 = 0x4854_5245_3100_0000; // "HTRE1\0\0"
@@ -335,8 +337,8 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
         if FD_KIND[i] == KIND_SNAP {
             let start = FD_POS[i];
             let mut end = start + m[3] as usize;
-            if end > LOG_CAP {
-                end = LOG_CAP;
+            if end > SNAP_CAP {
+                end = SNAP_CAP;
             }
             let mut k = start;
             while k < end {
@@ -375,6 +377,8 @@ fn run() -> ! {
             _ => (0, E_BADF),
         };
         let reply = [REPLY_MAGIC, val, err, 0, 0];
-        sys(SYS_SEND, m[4], reply.as_ptr() as u64, 0);
+        while sys(SYS_SEND, m[4], reply.as_ptr() as u64, 0) < 0 {
+            sys(SYS_YIELD, 0, 0, 0);
+        }
     }
 }

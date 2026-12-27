@@ -17,6 +17,7 @@ const WHO_JOURNAL: u64 = 2;
 /// Wire tags matching haema.protocol (5-word frames, kernel ipc::Message).
 const WIRE_BATCH: u64 = 0xa11ce_ba7c;
 const WIRE_DATA: u64 = 0xda7a_0001;
+const WIRE_IDLE: u64 = 0x1d1e_1d1e;
 const CHUNK: usize = 32;
 
 fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
@@ -101,6 +102,8 @@ fn run() -> ! {
     let mut drained: u64 = 0;
     let mut batches: u64 = 0;
     let mut journaled: u64 = 0;
+    let mut was_busy = false;
+    let mut idle_reads: u64 = 0;
     let mut mbox: u64 = 0;
     loop {
         if mbox == 0 {
@@ -114,12 +117,30 @@ fn run() -> ! {
         }
         let n = sys(SYS_KLOG_READ, buf.as_mut_ptr() as u64, 512, 0);
         if n <= 0 {
+            // ring drained: tell the journal when it is time to snapshot,
+            // after a short debounce so a writer mid-burst is not cut off
+            if was_busy {
+                idle_reads += 1;
+                if idle_reads >= 16 {
+                    let h = [WIRE_IDLE, 0, 0, 0, 0];
+                    while sys(SYS_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
+                        sys(SYS_YIELD, 0, 0, 0);
+                    }
+                    was_busy = false;
+                    idle_reads = 0;
+                }
+            }
             sys(SYS_YIELD, 0, 0, 0);
             continue;
         }
+        idle_reads = 0;
+        was_busy = true;
         drained += n as u64;
         batches += 1;
         send_frames(mbox, batches, &buf[..n as usize]);
+        // pace the burst: give the receiver a slice between batches so the
+        // kernel pending-stash never overflows and tears a batch
+        sys(SYS_YIELD, 0, 0, 0);
         journaled += n as u64;
         if batches % 100 == 1 {
             klog(b"klogd: drained ");
