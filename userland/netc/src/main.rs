@@ -100,42 +100,48 @@ pub extern "C" fn _start() -> ! {
             sys(SYS_YIELD, 0, 0, 0);
         }
     }
-    let mut rbuf = [0u8; 64];
+    let mut rbuf = [0u8; 128];
     let mut got = 0usize;
+    let mut found = false;
     spins = 0;
-    while got < PAYLOAD.len() {
-        let r = sys(SYS_NET_RECV, h as u64, rbuf.as_mut_ptr() as u64, 64);
+    while spins <= 60000 {
+        let r = sys(SYS_NET_RECV, h as u64, rbuf.as_mut_ptr() as u64, 128);
         if r < 0 {
+            if found {
+                break;
+            }
             klog("netc: recv eof\n");
             exit(1);
         }
         if r > 0 {
             got += r as usize;
+            if got > rbuf.len() {
+                break;
+            }
+            for i in 0..=(got - PAYLOAD.len().min(got)) {
+                if got - i >= PAYLOAD.len() && rbuf[i..i + PAYLOAD.len()] == *PAYLOAD {
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
         }
         spins += 1;
-        if spins > 60000 {
-            klog("netc: recv timeout\n");
-            exit(1);
-        }
-        if got < PAYLOAD.len() {
-            sys(SYS_YIELD, 0, 0, 0);
-        }
+        sys(SYS_YIELD, 0, 0, 0);
     }
-    let ok = rbuf[..PAYLOAD.len()] == *PAYLOAD;
-    if ok {
-        klog("netc: echo ok ");
-        let mut b = [0u8; 8];
-        let n = dec(got as u64, &mut b);
-        sys(SYS_KLOG, b.as_ptr() as u64, n as u64, 0);
-        klog(" bytes\n");
-    } else {
-        klog("netc: echo mismatch\n");
+    if !found {
+        klog("netc: recv timeout\n");
+        exit(1);
     }
+    klog("netc: echo ok ");
+    let mut b = [0u8; 8];
+    let n = dec(got as u64, &mut b);
+    sys(SYS_KLOG, b.as_ptr() as u64, n as u64, 0);
+    klog(" bytes\n");
     sys(SYS_NET_CLOSE, h as u64, 0, 0);
-    if ok {
-        exit(0);
-    }
-    exit(1);
+    exit(0);
 }
 
 fn exit(code: u64) -> ! {

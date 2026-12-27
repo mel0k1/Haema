@@ -80,7 +80,7 @@ jobs:
           python3 -c "
           import socket
           s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-          s.bind(('127.0.0.1', 9999)); s.listen(4); s.settimeout(200)
+          s.bind(('0.0.0.0', 9999)); s.listen(4); s.settimeout(200)
           while True:
               try:
                   c, a = s.accept()
@@ -88,6 +88,7 @@ jobs:
               except Exception:
                   break" > listener.log 2>&1 &
           timeout 180 make run > serial1.log || true
+          cat listener.log || true
           cat serial1.log
           grep -q "vfsd: ramfs up" serial1.log
           grep -q "Haema 0.3: vfsd serves files from ring 3" serial1.log
