@@ -18,7 +18,13 @@ static NET_STATE: AtomicU64 = AtomicU64::new(0);
 static ECHO_BUF: Mutex<[u8; 2048]> = Mutex::new([0; 2048]);
 static mut RX_STOR: [u8; 8192] = [0; 8192];
 static mut TX_STOR: [u8; 8192] = [0; 8192];
-static mut STACK_STOR: [SocketStorage; 4] = [SocketStorage::EMPTY; 4];
+static mut STACK_STOR: [SocketStorage; 32] = [SocketStorage::EMPTY; 32];
+static mut US_RX: [[u8; 8192]; 16] = [[0; 8192]; 16];
+static mut US_TX: [[u8; 8192]; 16] = [[0; 8192]; 16];
+static US_SLOTS: Mutex<[Option<SocketHandle>; 16]> = Mutex::new([None; 16]);
+static NEXT_PORT: AtomicU64 = AtomicU64::new(40960);
+static IRQ_COUNT: AtomicU64 = AtomicU64::new(0);
+static IRQ_DBG: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C, align(8))]
 struct Txd {
@@ -89,7 +95,7 @@ unsafe fn pci_write(off: u32, v: u32) {
     }
 }
 
-fn find_nic() -> Option<(u32, u64)> {
+fn find_nic() -> Option<(u32, u64, u32)> {
     for d in 0..32u32 {
         let base = d << 11;
         let id = unsafe { pci_read(base) };
@@ -101,7 +107,8 @@ fn find_nic() -> Option<(u32, u64)> {
             if bar != 0 {
                 let cmd = unsafe { pci_read(base | 0x04) };
                 unsafe { pci_write(base | 0x04, cmd | 0x7) };
-                return Some((base, bar as u64));
+                let line = unsafe { pci_read(base | 0x3c) } & 0xff;
+                return Some((base, bar as u64, line));
             }
         }
     }
@@ -117,7 +124,7 @@ struct Stack {
 }
 
 pub fn init() {
-    let Some((_base, bar)) = find_nic() else {
+    let Some((_base, bar, line)) = find_nic() else {
         log::puts("net: no e1000\n");
         return;
     };
@@ -201,6 +208,12 @@ pub fn init() {
         (mac[4] as u32) | (mac[5] as u32) << 8 | 0x8000_0000,
     );
     dev.wr(0x2818, (RX_N - 1) as u32);
+    dev.rd(0x00c0);
+    dev.wr(0x00d0, 0x80);
+    crate::irq::route_lvl(line as u32, crate::irq::NETV as u32);
+    log::puts("net: irq gsi=");
+    log::dec64(line as u64);
+    log::putc(b'\n');
     let eaddr = EthernetAddress(mac);
     let cfg = Config::new(HardwareAddress::Ethernet(eaddr));
     let mut iface = Interface::new(cfg, &mut dev, Instant::from_millis(0));
@@ -220,7 +233,7 @@ pub fn init() {
     let stor: &'static mut [SocketStorage] = unsafe {
         core::slice::from_raw_parts_mut(
             (&raw const STACK_STOR) as *mut SocketStorage,
-            4,
+            32,
         )
     };
     let mut sockets = SocketSet::new(stor);
@@ -248,12 +261,29 @@ pub fn poll() {
     if NET_STATE.load(Ordering::Relaxed) == 0 {
         return;
     }
-    let Some(mut g) = NET.try_lock() else {
+    if let Some(mut g) = NET.try_lock() {
+        if let Some(st) = g.as_mut() {
+            process(st);
+        }
+    }
+}
+
+pub fn irq_handler() {
+    if NET_STATE.load(Ordering::Relaxed) == 0 {
         return;
-    };
-    let Some(st) = g.as_mut() else {
-        return;
-    };
+    }
+    IRQ_COUNT.fetch_add(1, Ordering::Relaxed);
+    if IRQ_DBG.swap(1, Ordering::Relaxed) == 0 {
+        log::puts("net: first hardware irq\n");
+    }
+    let mut g = NET.lock();
+    if let Some(st) = g.as_mut() {
+        st.dev.rd(0x00c0);
+        process(st);
+    }
+}
+
+fn process(st: &mut Stack) {
     let now = Instant::from_millis(crate::irq::TICKS.load(Ordering::Relaxed) as i64);
     st.iface.poll(now, &mut st.dev, &mut st.sockets);
     let sock = st.sockets.get_mut::<tcp::Socket>(st.sock);
@@ -277,6 +307,97 @@ pub fn poll() {
         }
         _ => {}
     }
+}
+
+
+pub fn usock_connect(ip: u32, port: u16) -> i64 {
+    if NET_STATE.load(Ordering::Relaxed) == 0 {
+        return -6i64;
+    }
+    let mut g = NET.lock();
+    let Some(st) = g.as_mut() else {
+        return -6i64;
+    };
+    let mut slots = US_SLOTS.lock();
+    let Some(ui) = (0..16usize).find(|i| slots[*i].is_none()) else {
+        return -5i64;
+    };
+    let rx: &'static mut [u8] =
+        unsafe { core::slice::from_raw_parts_mut(US_RX[ui].as_mut_ptr(), 8192) };
+    let tx: &'static mut [u8] =
+        unsafe { core::slice::from_raw_parts_mut(US_TX[ui].as_mut_ptr(), 8192) };
+    let mut s = tcp::Socket::new(tcp::SocketBuffer::new(rx), tcp::SocketBuffer::new(tx));
+    let local = NEXT_PORT.fetch_add(1, Ordering::Relaxed) as u16;
+    let dst = Ipv4Address::new(
+        (ip >> 24) as u8,
+        (ip >> 16) as u8,
+        (ip >> 8) as u8,
+        ip as u8,
+    );
+    if s.connect(st.iface.context(), (dst, port), local).is_err() {
+        return -6i64;
+    }
+    let h = st.sockets.add(s);
+    slots[ui] = Some(h);
+    ui as i64
+}
+
+fn with_user_sock<R>(h: u64, f: impl FnOnce(&mut tcp::Socket) -> R) -> Option<R> {
+    if h >= 16 {
+        return None;
+    }
+    let mut g = NET.try_lock()?;
+    let st = g.as_mut()?;
+    let mut slots = US_SLOTS.lock();
+    let sh = slots[h as usize]?;
+    Some(f(st.sockets.get_mut::<tcp::Socket>(sh)))
+}
+
+pub fn usock_state(h: u64) -> u64 {
+    with_user_sock(h, |s| match s.state() {
+        smoltcp::socket::tcp::State::Established => 3,
+        smoltcp::socket::tcp::State::SynSent | smoltcp::socket::tcp::State::SynReceived => 1,
+        smoltcp::socket::tcp::State::Closed
+        | smoltcp::socket::tcp::State::Listen
+        | smoltcp::socket::tcp::State::TimeWait => 0,
+        _ => 2,
+    })
+    .unwrap_or(0)
+}
+
+pub fn usock_send(h: u64, buf: *const u8, len: usize) -> i64 {
+    let data = unsafe { core::slice::from_raw_parts(buf, len) };
+    with_user_sock(h, |s| match s.send_slice(data) {
+        Ok(n) => n as i64,
+        Err(_) => -6i64,
+    })
+    .unwrap_or(-6i64)
+}
+
+pub fn usock_recv(h: u64, buf: *mut u8, len: usize) -> i64 {
+    let out = unsafe { core::slice::from_raw_parts_mut(buf, len) };
+    with_user_sock(h, |s| match s.recv_slice(out) {
+        Ok(n) => n as i64,
+        Err(_) => -6i64,
+    })
+    .unwrap_or(-6i64)
+}
+
+pub fn usock_close(h: u64) -> i64 {
+    if h >= 16 {
+        return -2i64;
+    }
+    let mut g = NET.lock();
+    let Some(st) = g.as_mut() else {
+        return -6i64;
+    };
+    let mut slots = US_SLOTS.lock();
+    let Some(sh) = slots[h as usize].take() else {
+        return -2i64;
+    };
+    st.sockets.get_mut::<tcp::Socket>(sh).close();
+    st.sockets.remove(sh);
+    0
 }
 
 struct Rx<'a> {

@@ -1,6 +1,7 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ipc::{self, Message};
+use crate::net;
 use crate::log;
 use crate::mm;
 use crate::sched;
@@ -22,6 +23,11 @@ pub const S_JLOAD: u64 = 13;
 pub const S_JLAST: u64 = 14;
 pub const S_PERSIST_READ: u64 = 15;
 pub const S_PERSIST_WRITE: u64 = 16;
+pub const S_NET_CONNECT: u64 = 17;
+pub const S_NET_STATE: u64 = 18;
+pub const S_NET_SEND: u64 = 19;
+pub const S_NET_RECV: u64 = 20;
+pub const S_NET_CLOSE: u64 = 21;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -29,6 +35,7 @@ const J_SNAP_MAX: u64 = 131072;
 pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;
 pub const CAP_IPC: u64 = 1 << 2;
+pub const CAP_NET: u64 = 1 << 3;
 
 pub const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 
@@ -306,6 +313,39 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     2 => JOURNAL_MBOX.load(Ordering::Relaxed),
                     _ => neg(E_INVAL),
                 }
+            }
+        }
+        S_NET_CONNECT => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else {
+                net::usock_connect(a1 as u32, a2 as u16) as u64
+            }
+        }
+        S_NET_STATE => net::usock_state(a1),
+        S_NET_SEND => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else if a3 == 0 || a3 > IO_MAX || !mm::user_range_ok(a2, a3) {
+                neg(E_INVAL)
+            } else {
+                net::usock_send(a1, a2 as *const u8, a3 as usize) as u64
+            }
+        }
+        S_NET_RECV => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else if a3 == 0 || a3 > IO_MAX || !mm::user_range_ok(a2, a3) {
+                neg(E_INVAL)
+            } else {
+                net::usock_recv(a1, a2 as *mut u8, a3 as usize) as u64
+            }
+        }
+        S_NET_CLOSE => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else {
+                net::usock_close(a1) as u64
             }
         }
         _ => neg(E_INVAL),

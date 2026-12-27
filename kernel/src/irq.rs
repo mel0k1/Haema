@@ -60,6 +60,11 @@ fn route(gsi: u32, vec: u32) {
     ioapic_write(0x11 + 2 * gsi, 0);
 }
 
+pub fn route_lvl(gsi: u32, vec: u32) {
+    ioapic_write(0x10 + 2 * gsi, vec);
+    ioapic_write(0x11 + 2 * gsi, 0xa000);
+}
+
 pub fn apic_init() {
     let base = rdmsr(MSR_APIC_BASE) & 0xffff_f000;
     mm::map_mmio(LAPIC_VA, base);
@@ -101,6 +106,7 @@ pub fn test_timer() {
     log::putc(b'\n');
 }
 
+pub const NETV: u64 = 34;
 const TIMER: u64 = 32;
 const KEYBOARD: u64 = 33;
 const YIELD: u64 = 64;
@@ -119,6 +125,11 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
             lapic_eoi();
             let code = unsafe { in8(0x60) };
             keyboard(code);
+            0
+        }
+        NETV => {
+            crate::net::irq_handler();
+            lapic_eoi();
             0
         }
         YIELD => sched::yield_handler(frame),

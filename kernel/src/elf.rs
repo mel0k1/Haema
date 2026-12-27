@@ -6,7 +6,7 @@ use crate::log;
 use crate::mem;
 use crate::mm;
 use crate::sched;
-use crate::syscall::{self, CAP_IPC, CAP_KLOG, CAP_VFS};
+use crate::syscall::{self, CAP_IPC, CAP_KLOG, CAP_NET, CAP_VFS};
 
 static MOD_COUNT: AtomicU64 = AtomicU64::new(0);
 static MOD_TABLE: AtomicU64 = AtomicU64::new(0);
@@ -76,6 +76,9 @@ pub fn spawn_all() {
     let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG);
     let klogd = if n > 2 { spawn_image(2, CAP_KLOG | CAP_IPC) } else { 0 };
     let kjournal = if n > 3 { spawn_image(3, CAP_IPC | CAP_VFS | CAP_KLOG) } else { 0 };
+    if n > 5 {
+        spawn_image(5, CAP_IPC | CAP_KLOG | CAP_NET);
+    }
     syscall::set_vfs_box(sched::task_mbox(vfsd));
     syscall::set_journal_box(sched::task_mbox(kjournal));
     log::puts("elf: vfsd task ");

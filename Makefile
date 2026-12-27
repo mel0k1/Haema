@@ -31,6 +31,7 @@ userland:
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-hello.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/hello/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-klogd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/klogd/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-kjournal.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/kjournal/Cargo.toml
+	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-netc.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/netc/Cargo.toml
 
 wasm:
 	@$(CARGO) build --release --target wasm32-unknown-unknown --manifest-path wasm/journal/Cargo.toml
@@ -52,6 +53,7 @@ iso: boot userland wasm
 	@cp userland/hello/target/$(TARGET)/release/hello $(BUILD)/iso-root/boot/hello
 	@cp userland/klogd/target/$(TARGET)/release/klogd $(BUILD)/iso-root/boot/klogd
 	@cp userland/kjournal/target/$(TARGET)/release/kjournal $(BUILD)/iso-root/boot/kjournal
+	@cp userland/netc/target/$(TARGET)/release/netc $(BUILD)/iso-root/boot/netc
 	@cp $(BUILD)/journal.wasm $(BUILD)/iso-root/boot/journal.wasm
 	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
@@ -69,5 +71,5 @@ run: iso persist
 	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -cdrom $(ISO) -display none -serial stdio -nic user,model=e1000
 
 clean:
-	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target wasm/journal/target
+	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target userland/netc/target userland/klogd/target wasm/journal/target
 

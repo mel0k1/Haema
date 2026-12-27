@@ -77,6 +77,16 @@ jobs:
         run: |
           sudo apt-get install -y qemu-system-x86
           rm -f build/persist.img
+          python3 -c "
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', 9999)); s.listen(4); s.settimeout(200)
+while True:
+    try:
+        c, a = s.accept()
+        d = c.recv(4096); c.sendall(d); c.close()
+    except Exception:
+        break" > listener.log 2>&1 &
           timeout 180 make run > serial1.log || true
           cat serial1.log
           grep -q "vfsd: ramfs up" serial1.log
@@ -88,6 +98,8 @@ jobs:
           grep -q "kjournal: wasm reloaded rows" serial1.log
           grep -q "kjournal: wasm last: app|app=hello" serial1.log
           grep -q "net: e1000 up" serial1.log
+          grep -q "netc: established" serial1.log
+          grep -q "netc: echo ok" serial1.log
       - name: smoke test (boot 2, restore from snapshot)
         run: |
           timeout 180 make run > serial2.log || true
