@@ -38,7 +38,6 @@ struct Sandbox {
     memory: Memory,
     scratch_off: u32,
     abi: Abi,
-    trap_ptr: Option<wasmi::TypedFunc<(), i32>>,
 }
 
 /// Loads the journal.wasm module (ISO module 4) and instantiates it.
@@ -195,8 +194,7 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
         };
         Abi::Plain { feed, rows, dump, load, last }
     };
-    let trap_ptr = instance.get_typed_func::<(), i32>(&store, "__blood_last_trap_ptr").ok();
-    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch_off, abi, trap_ptr });
+    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch_off, abi });
     READY.store(true, Ordering::Relaxed);
     crate::log::puts("wasm: sandbox ready, modules ");
     crate::log::dec64(count);
@@ -297,25 +295,10 @@ fn dump_once(buf: &mut [u8]) -> i64 {
         },
         Abi::Handle { handle, dump, .. } => match dump.call(&mut sb.store, (*handle, off, buf.len() as u32)) {
             Ok(n) => n,
-            Err(_) => {
-                if let Some(t) = sb.trap_ptr {
-                    if let Ok(ptr) = t.call(&mut sb.store, ()) {
-                        let mut code = [0u8; 8];
-                        if ptr > 0 && sb.memory.read(&sb.store, ptr as usize, &mut code).is_ok() {
-                            crate::log::puts("wasm: dump trap ");
-                            crate::log::hex64(u64::from_le_bytes(code));
-                            crate::log::putc(b'\n');
-                        }
-                    }
-                }
-                return -3;
-            }
+            Err(_) => return -3,
         },
     };
     if n < 0 {
-        crate::log::puts("wasm: dump ret ");
-        crate::log::dec64(-(n as i64) as u64);
-        crate::log::putc(b'\n');
         return -4;
     }
     let n = n as usize;
@@ -362,16 +345,6 @@ fn load_once(bytes: &[u8]) -> i64 {
             Err(_) => -4,
         },
     };
-    crate::log::puts("wasm: load ret ");
-    if r < 0 {
-        crate::log::puts("-");
-        crate::log::dec64((r as i64).unsigned_abs());
-    } else {
-        crate::log::dec64(r as u64);
-    }
-    crate::log::puts(" len=");
-    crate::log::dec64(bytes.len() as u64);
-    crate::log::putc(b'\n');
     r
 }
 
@@ -407,9 +380,6 @@ fn last_msg_once(buf: &mut [u8]) -> i64 {
         },
     };
     if n < 0 {
-        crate::log::puts("wasm: dump ret ");
-        crate::log::dec64(-(n as i64) as u64);
-        crate::log::putc(b'\n');
         return -4;
     }
     let n = n as usize;

@@ -113,6 +113,13 @@ fn main() {
         let d = b"1|0|klogd|fb 0xffff8000fd000000 1280x800x32\nogd|";
         memory.write(&mut store, scratch, d).expect("ldw");
         println!("load_torn: {:?}", t.call(&mut store, (h, scratch as u32, d.len() as u32)));
+        // exact b1 snapshot bytes (49): line1 + torn "2|0|klogd|" + NUL pad
+        let mut d2 = b"1|0|klogd|kjournal: journal writer up\n2|0|klogd|".to_vec();
+        d2.resize(49, 0);
+        memory.write(&mut store, scratch, &d2).expect("ldw2");
+        println!("load_b2:   {:?}", t.call(&mut store, (h, scratch as u32, d2.len() as u32)));
+        // fresh-instance exact b2 flow: init -> load (restore) with NO prior feed;
+        // here we already ran probes, so emulate order via a second instance below if needed
     }
 
     let data = b"klogd|first line\napp|event=boot-ok\n";

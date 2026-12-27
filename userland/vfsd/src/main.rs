@@ -167,18 +167,6 @@ fn persist_load() {
     }
 }
 
-fn put_klog_hex(mut v: u64) {
-    const HEX: [u8; 16] = *b"0123456789abcdef";
-    let mut buf = [0u8; 16];
-    let mut i = 16;
-    while i > 0 {
-        i -= 1;
-        buf[i] = HEX[(v & 0xf) as usize];
-        v >>= 4;
-    }
-    klog(&buf);
-}
-
 fn put_klog_dec(mut v: u64) {
     let mut buf = [0u8; 20];
     let mut i = 20;

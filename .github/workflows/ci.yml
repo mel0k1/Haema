@@ -73,16 +73,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xorriso
           make iso
-      - name: smoke test
+      - name: smoke test (boot 1, fresh persist)
         run: |
           sudo apt-get install -y qemu-system-x86
-          timeout 180 make run > serial.log || true
-          cat serial.log
-          grep -q "vfsd: ramfs up" serial.log
-          grep -q "Haema 0.3: vfsd serves files from ring 3" serial.log
-          grep -q "hello: ring 3 syscall ok" serial.log
-          grep -q "kjournal: log file open" serial.log
-          grep -q "kjournal: .* lines into /var/log/klog.jsonl" serial.log
+          rm -f build/persist.img
+          timeout 180 make run > serial1.log || true
+          cat serial1.log
+          grep -q "vfsd: ramfs up" serial1.log
+          grep -q "Haema 0.3: vfsd serves files from ring 3" serial1.log
+          grep -q "hello: ring 3 syscall ok" serial1.log
+          grep -q "kjournal: log file open" serial1.log
+          grep -q "kjournal: .* lines into /var/log/klog.jsonl" serial1.log
+          grep -q "kjournal: wasm snapshot .* bytes" serial1.log
+          grep -q "kjournal: wasm reloaded rows" serial1.log
+          grep -q "kjournal: wasm last: app|app=hello" serial1.log
+      - name: smoke test (boot 2, restore from snapshot)
+        run: |
+          timeout 180 make run > serial2.log || true
+          cat serial2.log
+          grep -q "vfsd: persisted tree restored" serial2.log
+          grep -q "kjournal: wasm restored .* rows from snapshot" serial2.log
+          grep -q "kjournal: wasm last: app|app=hello" serial2.log
           grep -q "wasm: sandbox ready" serial.log
           grep -q "wasm: +[0-9]* rows" serial.log
           grep -q "hello: record tx sent" serial.log

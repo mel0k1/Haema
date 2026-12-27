@@ -384,7 +384,11 @@ fn restore_sandbox() {
     if n <= 0 {
         return;
     }
-    let rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);
+    let mut rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);
+    for _ in 0..2 {
+        if rows >= 0 { break; }
+        rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);
+    }
     if rows >= 0 {
         klog(b"kjournal: wasm restored ");
         put_klog_dec(rows as u64);
@@ -413,18 +417,9 @@ fn snapshot_roundtrip() {
         klog(b"kjournal: wasm snapshot write failed\n");
         return;
     }
-    klog(b"kjournal: snapbuf=");
-    put_klog_hex(snap.as_ptr() as u64);
-    klog(b" wasm snapshot ");
+    klog(b"kjournal: wasm snapshot ");
     put_klog_dec(n as u64);
-    klog(b" bytes head:");
-    let mut i = 0usize;
-    while i < 16 && (i as i64) < n {
-        klog(b" ");
-        put_klog_dec(snap[i] as u64);
-        i += 1;
-    }
-    klog(b"\n");
+    klog(b" bytes\n");
     let mut back = [0u8; 8192];
     let n2 = read_file(SNAP_PATH, &mut back);
     if n2 <= 0 {
@@ -555,18 +550,6 @@ fn run() -> ! {
             }
         }
     }
-}
-
-fn put_klog_hex(mut v: u64) {
-    const HEX: [u8; 16] = *b"0123456789abcdef";
-    let mut buf = [0u8; 16];
-    let mut i = 16;
-    while i > 0 {
-        i -= 1;
-        buf[i] = HEX[(v & 0xf) as usize];
-        v >>= 4;
-    }
-    klog(&buf);
 }
 
 fn put_klog_dec(mut v: u64) {
