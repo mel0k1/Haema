@@ -12,6 +12,7 @@ const SYS_NET_STATE: u64 = 18;
 const SYS_NET_SEND: u64 = 19;
 const SYS_NET_RECV: u64 = 20;
 const SYS_NET_CLOSE: u64 = 21;
+const SYS_NET_TIME: u64 = 22;
 
 const DST_IP: u64 = 0x0000_0A00_0202;
 const DST_PORT: u64 = 9999;
@@ -65,7 +66,7 @@ pub extern "C" fn _start() -> ! {
         klog("netc: connect failed\n");
         exit(1);
     }
-    let mut spins = 0;
+    let t0 = sys(SYS_NET_TIME, 0, 0, 0);
     loop {
         let st = sys(SYS_NET_STATE, h as u64, 0, 0);
         if st == 3 {
@@ -75,8 +76,7 @@ pub extern "C" fn _start() -> ! {
             klog("netc: closed during connect\n");
             exit(1);
         }
-        spins += 1;
-        if spins > 60000 {
+        if sys(SYS_NET_TIME, 0, 0, 0) - t0 > 400 {
             klog("netc: connect timeout\n");
             exit(1);
         }
@@ -84,15 +84,14 @@ pub extern "C" fn _start() -> ! {
     }
     klog("netc: established\n");
     let mut n = 0i64;
-    let mut spins = 0;
+    let t0 = sys(SYS_NET_TIME, 0, 0, 0);
     while (n as usize) < PAYLOAD.len() {
         n = sys(SYS_NET_SEND, h as u64, PAYLOAD.as_ptr() as u64, PAYLOAD.len() as u64);
         if n < 0 {
             klog("netc: send failed\n");
             exit(1);
         }
-        spins += 1;
-        if spins > 60000 {
+        if sys(SYS_NET_TIME, 0, 0, 0) - t0 > 400 {
             klog("netc: send timeout\n");
             exit(1);
         }
@@ -103,8 +102,8 @@ pub extern "C" fn _start() -> ! {
     let mut rbuf = [0u8; 128];
     let mut got = 0usize;
     let mut found = false;
-    spins = 0;
-    while spins <= 60000 {
+    let t0 = sys(SYS_NET_TIME, 0, 0, 0);
+    while sys(SYS_NET_TIME, 0, 0, 0) - t0 <= 400 {
         let r = sys(SYS_NET_RECV, h as u64, rbuf.as_mut_ptr() as u64, 128);
         if r < 0 {
             if found {
@@ -128,7 +127,6 @@ pub extern "C" fn _start() -> ! {
                 break;
             }
         }
-        spins += 1;
         sys(SYS_YIELD, 0, 0, 0);
     }
     if !found {

@@ -28,6 +28,7 @@ pub const S_NET_STATE: u64 = 18;
 pub const S_NET_SEND: u64 = 19;
 pub const S_NET_RECV: u64 = 20;
 pub const S_NET_CLOSE: u64 = 21;
+pub const S_NET_TIME: u64 = 22;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -348,6 +349,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 net::usock_close(a1) as u64
             }
         }
+        S_NET_TIME => crate::irq::TICKS.load(Ordering::Relaxed),
         _ => neg(E_INVAL),
     };
     unsafe { *frame.add(15) = ret };
