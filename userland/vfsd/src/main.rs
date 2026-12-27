@@ -133,9 +133,6 @@ fn persist_save() {
 /// Restores the tree image saved by a previous boot, if present.
 fn persist_load() {
     let n = sys(SYS_PERSIST_READ, unsafe { PERSIST_BUF.as_mut_ptr() } as u64, PERSIST_CAP as u64, 0);
-    klog(b"vfsd: pload n=");
-    put_klog_dec(n.unsigned_abs() as u64);
-    klog(b"\n");
     if n <= 24 {
         return;
     }
@@ -143,18 +140,15 @@ fn persist_load() {
     unsafe {
         let b = &PERSIST_BUF;
         if get_u64(b, 0) != TREE_MAGIC {
-            klog(b"vfsd: pload magic mismatch\n");
             return;
         }
         let log_len = get_u64(b, 8) as usize;
         let snap_at = 16 + log_len + 8;
-        if 16 + log_len > n || snap_at + 8 > n {
-            klog(b"vfsd: pload bounds1\n");
+        if 16 + log_len > n || snap_at > n {
             return;
         }
         let snap_len = get_u64(b, 16 + log_len) as usize;
         if snap_at + snap_len > n {
-            klog(b"vfsd: pload bounds2\n");
             return;
         }
         for i in 0..log_len {
@@ -162,7 +156,7 @@ fn persist_load() {
         }
         LOG_LEN = log_len;
         for i in 0..snap_len {
-            SNAP_BUF[i] = b[snap_at + 8 + i];
+            SNAP_BUF[i] = b[snap_at + i];
         }
         SNAP_LEN = snap_len;
         klog(b"vfsd: persisted tree restored (log ");
@@ -171,6 +165,18 @@ fn persist_load() {
         put_klog_dec(snap_len as u64);
         klog(b" bytes)\n");
     }
+}
+
+fn put_klog_hex(mut v: u64) {
+    const HEX: [u8; 16] = *b"0123456789abcdef";
+    let mut buf = [0u8; 16];
+    let mut i = 16;
+    while i > 0 {
+        i -= 1;
+        buf[i] = HEX[(v & 0xf) as usize];
+        v >>= 4;
+    }
+    klog(&buf);
 }
 
 fn put_klog_dec(mut v: u64) {
@@ -353,10 +359,6 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
                 SNAP_LEN = end;
             }
             FD_POS[i] = end;
-            klog(b"vfsd: snap write end=");
-            put_klog_dec(end as u64);
-            klog(b"
-");
             persist_save();
             return ((end - start) as u64, 0);
         }

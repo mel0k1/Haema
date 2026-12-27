@@ -405,7 +405,7 @@ fn snapshot_roundtrip() {
     let snap = unsafe { &mut SNAP };
     let n = sys(SYS_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
     if n <= 0 {
-        klog(b"kjournal: wasm snapshot failed\n");
+        klog(b"kjournal: wasm snapshot empty or failed\n");
         return;
     }
     let w = write_file(SNAP_PATH, &snap[..n as usize]);
@@ -413,7 +413,9 @@ fn snapshot_roundtrip() {
         klog(b"kjournal: wasm snapshot write failed\n");
         return;
     }
-    klog(b"kjournal: wasm snapshot ");
+    klog(b"kjournal: snapbuf=");
+    put_klog_hex(snap.as_ptr() as u64);
+    klog(b" wasm snapshot ");
     put_klog_dec(n as u64);
     klog(b" bytes head:");
     let mut i = 0usize;
@@ -510,11 +512,11 @@ fn run() -> ! {
                         let n = journal_batch(fd, no);
                         lines_total += n;
                         batches += 1;
-                        let rows = feed_batch();
-                        if rows >= 0 && !WASM_SEEN {
+                        let added = feed_batch();
+                        if added > 0 && !WASM_SEEN {
                             WASM_SEEN = true;
-                            klog(b"kjournal: wasm rows ");
-                            put_klog_dec(rows as u64);
+                            klog(b"kjournal: wasm added ");
+                            put_klog_dec(added as u64);
                             klog(b"\n");
                             snapshot_roundtrip();
                         }
@@ -553,6 +555,18 @@ fn run() -> ! {
             }
         }
     }
+}
+
+fn put_klog_hex(mut v: u64) {
+    const HEX: [u8; 16] = *b"0123456789abcdef";
+    let mut buf = [0u8; 16];
+    let mut i = 16;
+    while i > 0 {
+        i -= 1;
+        buf[i] = HEX[(v & 0xf) as usize];
+        v >>= 4;
+    }
+    klog(&buf);
 }
 
 fn put_klog_dec(mut v: u64) {

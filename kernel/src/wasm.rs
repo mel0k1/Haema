@@ -38,6 +38,7 @@ struct Sandbox {
     memory: Memory,
     scratch_off: u32,
     abi: Abi,
+    trap_ptr: Option<wasmi::TypedFunc<(), i32>>,
 }
 
 /// Loads the journal.wasm module (ISO module 4) and instantiates it.
@@ -194,7 +195,8 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
         };
         Abi::Plain { feed, rows, dump, load, last }
     };
-    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch_off, abi });
+    let trap_ptr = instance.get_typed_func::<(), i32>(&store, "__blood_last_trap_ptr").ok();
+    *SANDBOX.lock() = Some(Sandbox { store, memory, scratch_off, abi, trap_ptr });
     READY.store(true, Ordering::Relaxed);
     crate::log::puts("wasm: sandbox ready, modules ");
     crate::log::dec64(count);
@@ -215,6 +217,16 @@ fn host_scratch(memory: &Memory, store: &mut Store<()>) -> u32 {
 /// Feeds one batch of "source|message" lines into the sandbox journal.
 /// Returns the sandbox row count, or -1 when the sandbox is not ready.
 pub fn feed(lines: &[u8]) -> i64 {
+    for _ in 0..3 {
+        let r = feed_once(lines);
+        if r != -3 {
+            return r;
+        }
+    }
+    -3
+}
+
+fn feed_once(lines: &[u8]) -> i64 {
     if !READY.load(Ordering::Relaxed) {
         return -1;
     }
@@ -260,6 +272,16 @@ pub fn feed(lines: &[u8]) -> i64 {
 /// Serializes sandbox rows ("seq|level|source|message\n" lines) into `buf`;
 /// returns the byte count, or a negative error.
 pub fn dump(buf: &mut [u8]) -> i64 {
+    for _ in 0..3 {
+        let r = dump_once(buf);
+        if r != -3 {
+            return r;
+        }
+    }
+    -3
+}
+
+fn dump_once(buf: &mut [u8]) -> i64 {
     if !READY.load(Ordering::Relaxed) {
         return -1;
     }
@@ -275,10 +297,25 @@ pub fn dump(buf: &mut [u8]) -> i64 {
         },
         Abi::Handle { handle, dump, .. } => match dump.call(&mut sb.store, (*handle, off, buf.len() as u32)) {
             Ok(n) => n,
-            Err(_) => return -3,
+            Err(_) => {
+                if let Some(t) = sb.trap_ptr {
+                    if let Ok(ptr) = t.call(&mut sb.store, ()) {
+                        let mut code = [0u8; 8];
+                        if ptr > 0 && sb.memory.read(&sb.store, ptr as usize, &mut code).is_ok() {
+                            crate::log::puts("wasm: dump trap ");
+                            crate::log::hex64(u64::from_le_bytes(code));
+                            crate::log::putc(b'\n');
+                        }
+                    }
+                }
+                return -3;
+            }
         },
     };
     if n < 0 {
+        crate::log::puts("wasm: dump ret ");
+        crate::log::dec64(-(n as i64) as u64);
+        crate::log::putc(b'\n');
         return -4;
     }
     let n = n as usize;
@@ -294,6 +331,16 @@ pub fn dump(buf: &mut [u8]) -> i64 {
 /// Restores rows from "seq|level|source|message\n" lines; resets the
 /// sandbox first; returns the row count, or a negative error.
 pub fn load(bytes: &[u8]) -> i64 {
+    for _ in 0..3 {
+        let r = load_once(bytes);
+        if r != -3 {
+            return r;
+        }
+    }
+    -3
+}
+
+fn load_once(bytes: &[u8]) -> i64 {
     if !READY.load(Ordering::Relaxed) {
         return -1;
     }
@@ -305,7 +352,7 @@ pub fn load(bytes: &[u8]) -> i64 {
     if sb.memory.write(&mut sb.store, off as usize, bytes).is_err() {
         return -3;
     }
-    match &sb.abi {
+    let r = match &sb.abi {
         Abi::Plain { load, .. } => match load.call(&mut sb.store, (off, bytes.len() as u32)) {
             Ok(rows) => rows as i64,
             Err(_) => -4,
@@ -314,12 +361,33 @@ pub fn load(bytes: &[u8]) -> i64 {
             Ok(rows) => rows as i64,
             Err(_) => -4,
         },
+    };
+    crate::log::puts("wasm: load ret ");
+    if r < 0 {
+        crate::log::puts("-");
+        crate::log::dec64((r as i64).unsigned_abs());
+    } else {
+        crate::log::dec64(r as u64);
     }
+    crate::log::puts(" len=");
+    crate::log::dec64(bytes.len() as u64);
+    crate::log::putc(b'\n');
+    r
 }
 
 /// Copies the last row's message into `buf`; returns the length, or a
 /// negative error (-1 includes "sandbox not ready").
 pub fn last_msg(buf: &mut [u8]) -> i64 {
+    for _ in 0..3 {
+        let r = last_msg_once(buf);
+        if r != -3 {
+            return r;
+        }
+    }
+    -3
+}
+
+fn last_msg_once(buf: &mut [u8]) -> i64 {
     if !READY.load(Ordering::Relaxed) {
         return -1;
     }
@@ -339,6 +407,9 @@ pub fn last_msg(buf: &mut [u8]) -> i64 {
         },
     };
     if n < 0 {
+        crate::log::puts("wasm: dump ret ");
+        crate::log::dec64(-(n as i64) as u64);
+        crate::log::putc(b'\n');
         return -4;
     }
     let n = n as usize;

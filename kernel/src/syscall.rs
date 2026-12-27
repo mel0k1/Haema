@@ -218,6 +218,14 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else {
                 let p = a1 as *const u8;
                 let mut bytes = alloc::vec::Vec::with_capacity(a2 as usize);
+                crate::log::puts("jload head:");
+                unsafe {
+                    for i in 0..16.min(a2 as usize) {
+                        crate::log::puts(" ");
+                        crate::log::dec64(core::ptr::read(p.add(i)) as u64);
+                    }
+                }
+                crate::log::putc(b'\n');
                 unsafe {
                     for i in 0..a2 {
                         bytes.push(core::ptr::read(p.add(i as usize)));

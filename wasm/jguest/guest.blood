@@ -426,7 +426,8 @@ priv fn load_mounted(move bytes: Vec<u8>, s: [u8]) -> (i64, Vec<u8>) needs { std
                 .Err(_) => err += 1
             }
             let _ = bsqlite.Database.close(move db)
-            let result: i64 = if err > 0 { -1 } else { rows }
+            // diag: rows + err*1000 so the host log shows both counters
+            let result: i64 = if err > 0 { rows - err * 1000 } else { rows }
             (result, snapshot_db())
         }
         .Err(_) => {

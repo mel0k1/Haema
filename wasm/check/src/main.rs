@@ -102,15 +102,17 @@ fn main() {
         .get_typed_func::<(u64, u32, u32), i64>(&store, "journal_load")
         .ok();
 
-    // restore+INSERT trap probe: 1st call creates the db and parks its
-    // bytes in the box; 2nd call restores the file and INSERTs again.
-    if let Ok(t) = inst.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_probe_db") {
-        let d = b"probe|step1\n";
-        memory.write(&mut store, scratch, d).expect("pdw1");
-        println!("probe_db1: {:?}", t.call(&mut store, (h, scratch as u32, d.len() as u32)));
-        let d2 = b"probe|step2\n";
-        memory.write(&mut store, scratch, d2).expect("pdw2");
-        println!("probe_db2: {:?}", t.call(&mut store, (h, scratch as u32, d2.len() as u32)));
+    // empty-base dump probe (0.0.25 kernel shows dump trap before first feed)
+    if let Ok(t) = inst.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_dump") {
+        memory.write(&mut store, scratch, &[0u8; 16]).expect("dwe");
+        println!("dump_empty: {:?}", t.call(&mut store, (h, scratch as u32, 16)));
+    }
+
+    // exact boot2 restore payload: dump line + torn tail (no trailing data)
+    if let Ok(t) = inst.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_load") {
+        let d = b"1|0|klogd|fb 0xffff8000fd000000 1280x800x32\nogd|";
+        memory.write(&mut store, scratch, d).expect("ldw");
+        println!("load_torn: {:?}", t.call(&mut store, (h, scratch as u32, d.len() as u32)));
     }
 
     let data = b"klogd|first line\napp|event=boot-ok\n";
