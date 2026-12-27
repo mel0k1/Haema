@@ -241,7 +241,7 @@ pub fn init() {
         banner: false,
     });
     NET_STATE.store(1, Ordering::Relaxed);
-    log::puts(" ip=10.0.2.15 echo tcp:1234\n");
+    log::puts("net: e1000 up ip=10.0.2.15 echo tcp:1234\n");
 }
 
 pub fn poll() {
