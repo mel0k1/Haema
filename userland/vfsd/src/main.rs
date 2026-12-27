@@ -7,6 +7,8 @@ use core::panic::PanicInfo;
 const SYS_RECV: u64 = 5;
 const SYS_SEND: u64 = 6;
 const SYS_KLOG: u64 = 8;
+const SYS_PERSIST_READ: u64 = 15;
+const SYS_PERSIST_WRITE: u64 = 16;
 
 const OP_OPEN: u64 = 1;
 const OP_READ: u64 = 2;
@@ -56,6 +58,12 @@ static mut LOG_LEN: usize = 0;
 static mut SNAP_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
 static mut SNAP_LEN: usize = 0;
 
+/// Persisted-tree image staging buffer: magic + log + snapshot lengths.
+const PERSIST_CAP: usize = 65536;
+static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
+
+const TREE_MAGIC: u64 = 0x4854_5245_3100_0000; // "HTRE1\0\0"
+
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_KIND: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_FILE: [usize; MAX_FD] = [0; MAX_FD];
@@ -83,6 +91,102 @@ fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
 
 fn klog(s: &[u8]) {
     sys(SYS_KLOG, s.as_ptr() as u64, s.len() as u64, 0);
+}
+
+fn put_u64(b: &mut [u8], at: usize, v: u64) {
+    let mut x = v;
+    for i in 0..8 {
+        b[at + i] = (x & 0xff) as u8;
+        x >>= 8;
+    }
+}
+
+fn get_u64(b: &[u8], at: usize) -> u64 {
+    let mut v = 0u64;
+    for i in (0..8).rev() {
+        v = (v << 8) | b[at + i] as u64;
+    }
+    v
+}
+
+/// Serializes the mutable tree (klog append buffer + snapshot) into the
+/// host-file-backed persistent region. Cheap: tens of KiB per save.
+fn persist_save() {
+    unsafe {
+        let b = &mut PERSIST_BUF;
+        put_u64(b, 0, TREE_MAGIC);
+        put_u64(b, 8, LOG_LEN as u64);
+        for i in 0..LOG_LEN {
+            b[16 + i] = LOG_BUF[i];
+        }
+        put_u64(b, 16 + LOG_LEN, SNAP_LEN as u64);
+        for i in 0..SNAP_LEN {
+            b[16 + LOG_LEN + 8 + i] = SNAP_BUF[i];
+        }
+        let n = 16 + LOG_LEN + 8 + SNAP_LEN;
+        if n <= PERSIST_CAP {
+            sys(SYS_PERSIST_WRITE, b.as_ptr() as u64, n as u64, 0);
+        }
+    }
+}
+
+/// Restores the tree image saved by a previous boot, if present.
+fn persist_load() {
+    let n = sys(SYS_PERSIST_READ, unsafe { PERSIST_BUF.as_mut_ptr() } as u64, PERSIST_CAP as u64, 0);
+    klog(b"vfsd: pload n=");
+    put_klog_dec(n.unsigned_abs() as u64);
+    klog(b"\n");
+    if n <= 24 {
+        return;
+    }
+    let n = n as usize;
+    unsafe {
+        let b = &PERSIST_BUF;
+        if get_u64(b, 0) != TREE_MAGIC {
+            klog(b"vfsd: pload magic mismatch\n");
+            return;
+        }
+        let log_len = get_u64(b, 8) as usize;
+        let snap_at = 16 + log_len + 8;
+        if 16 + log_len > n || snap_at + 8 > n {
+            klog(b"vfsd: pload bounds1\n");
+            return;
+        }
+        let snap_len = get_u64(b, 16 + log_len) as usize;
+        if snap_at + snap_len > n {
+            klog(b"vfsd: pload bounds2\n");
+            return;
+        }
+        for i in 0..log_len {
+            LOG_BUF[i] = b[16 + i];
+        }
+        LOG_LEN = log_len;
+        for i in 0..snap_len {
+            SNAP_BUF[i] = b[snap_at + 8 + i];
+        }
+        SNAP_LEN = snap_len;
+        klog(b"vfsd: persisted tree restored (log ");
+        put_klog_dec(log_len as u64);
+        klog(b" bytes, snap ");
+        put_klog_dec(snap_len as u64);
+        klog(b" bytes)\n");
+    }
+}
+
+fn put_klog_dec(mut v: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = 20;
+    if v == 0 {
+        i = 19;
+        buf[19] = b'0';
+    } else {
+        while v > 0 {
+            i -= 1;
+            buf[i] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+    }
+    klog(&buf[i..20]);
 }
 
 #[panic_handler]
@@ -231,6 +335,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             }
             LOG_LEN = end;
             FD_POS[i] = end;
+            persist_save();
             return (end as u64 - LOG_LEN as u64 + m[3], 0);
         }
         if FD_KIND[i] == KIND_SNAP {
@@ -248,6 +353,11 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
                 SNAP_LEN = end;
             }
             FD_POS[i] = end;
+            klog(b"vfsd: snap write end=");
+            put_klog_dec(end as u64);
+            klog(b"
+");
+            persist_save();
             return ((end - start) as u64, 0);
         }
         if FD_KIND[i] != KIND_CONSOLE {
@@ -259,6 +369,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
 }
 
 fn run() -> ! {
+    persist_load();
     klog(b"vfsd: ramfs up, serving /etc/motd and /dev/console\n");
     loop {
         let mut m = [0u64; 5];

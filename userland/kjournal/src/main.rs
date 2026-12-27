@@ -415,7 +415,14 @@ fn snapshot_roundtrip() {
     }
     klog(b"kjournal: wasm snapshot ");
     put_klog_dec(n as u64);
-    klog(b" bytes\n");
+    klog(b" bytes head:");
+    let mut i = 0usize;
+    while i < 16 && (i as i64) < n {
+        klog(b" ");
+        put_klog_dec(snap[i] as u64);
+        i += 1;
+    }
+    klog(b"\n");
     let mut back = [0u8; 8192];
     let n2 = read_file(SNAP_PATH, &mut back);
     if n2 <= 0 {

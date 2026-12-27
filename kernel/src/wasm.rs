@@ -92,15 +92,13 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
         }
         ret
     };
-    if init_ret < 0 {
-        crate::log::puts("wasm: journal_init failed\n");
-        return;
-    }
     // Scratch resolution. Plain guests export journal_scratch; handle-ABI
     // guests (non-zero init return) get host-scratch: fresh pages appended
     // to linear memory via memory.grow — the host-scratch fallback. Data
     // segments are NOT zeroed: the Blood guest relies on its own data.
-    let scratch_off: u32 = if init_ret > 0 {
+    // Ok is always success: 0 = plain ABI, non-zero = the Blood state box
+    // handle (i64 view of a u64 handle, typically negative).
+    let scratch_off: u32 = if (init_ret as u64) > 0 {
         match memory.grow(&mut store, wasmi::core::Pages::from(2u16)) {
             Ok(old) => u32::from(old) * 65536,
             Err(_) => {
@@ -120,7 +118,7 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
     if scratch_off == 0 {
         return;
     }
-    let abi = if init_ret > 0 {
+    let abi = if (init_ret as u64) > 0 {
         let handle = init_ret as u64;
         let feed = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_feed") {
             Ok(f) => f,

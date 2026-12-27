@@ -60,8 +60,13 @@ iso: boot userland wasm
 	@xorriso -as mkisofs -b limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(BUILD)/iso-root -o $(ISO)
 	@$(LIMINE_DIR)/limine bios-install $(ISO)
 
-run: iso
-	$(QEMU) -M q35 -m 512M -cdrom $(ISO) -display none -serial stdio
+# Host-file-backed NVDIMM: the guest's persistence region lives in this
+# file on the host, so tree writes survive a reset (two-boot smoke test).
+persist:
+	@[ -f $(BUILD)/persist.img ] || dd if=/dev/zero of=$(BUILD)/persist.img bs=1M count=8
+
+run: iso persist
+	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -cdrom $(ISO) -display none -serial stdio
 
 clean:
 	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target wasm/journal/target

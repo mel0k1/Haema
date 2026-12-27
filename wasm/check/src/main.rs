@@ -102,6 +102,17 @@ fn main() {
         .get_typed_func::<(u64, u32, u32), i64>(&store, "journal_load")
         .ok();
 
+    // restore+INSERT trap probe: 1st call creates the db and parks its
+    // bytes in the box; 2nd call restores the file and INSERTs again.
+    if let Ok(t) = inst.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_probe_db") {
+        let d = b"probe|step1\n";
+        memory.write(&mut store, scratch, d).expect("pdw1");
+        println!("probe_db1: {:?}", t.call(&mut store, (h, scratch as u32, d.len() as u32)));
+        let d2 = b"probe|step2\n";
+        memory.write(&mut store, scratch, d2).expect("pdw2");
+        println!("probe_db2: {:?}", t.call(&mut store, (h, scratch as u32, d2.len() as u32)));
+    }
+
     let data = b"klogd|first line\napp|event=boot-ok\n";
     memory.write(&mut store, scratch, data).expect("write");
 

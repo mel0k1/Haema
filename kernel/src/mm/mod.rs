@@ -122,6 +122,10 @@ pub fn map_mmio(va: u64, phys: u64) {
     );
 }
 
+pub fn unmap_page(va: u64) {
+    VM.lock().as_mut().unwrap().unmap_page(va);
+}
+
 pub fn map_user_at(va: u64, pages: u64, exec: bool) {
     let mut flags =
         PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;

@@ -45,4 +45,13 @@ impl Vm {
             .expect("map_frame failed")
             .flush();
     }
+
+    pub fn unmap_page(&mut self, va: u64) {
+        let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(va));
+        unsafe {
+            if let Ok((_, flush)) = self.mapper.unmap(page) {
+                flush.flush();
+            }
+        }
+    }
 }

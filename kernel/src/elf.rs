@@ -72,7 +72,7 @@ pub fn spawn_all() {
         log::puts("elf: need vfsd and hello modules\n");
         halt();
     }
-    let vfsd = spawn_image(0, CAP_IPC | CAP_KLOG);
+    let vfsd = spawn_image(0, CAP_IPC | CAP_KLOG | CAP_VFS);
     let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG);
     let klogd = if n > 2 { spawn_image(2, CAP_KLOG | CAP_IPC) } else { 0 };
     let kjournal = if n > 3 { spawn_image(3, CAP_IPC | CAP_VFS | CAP_KLOG) } else { 0 };

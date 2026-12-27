@@ -20,6 +20,8 @@ pub const S_JFEED: u64 = 11;
 pub const S_JSNAP: u64 = 12;
 pub const S_JLOAD: u64 = 13;
 pub const S_JLAST: u64 = 14;
+pub const S_PERSIST_READ: u64 = 15;
+pub const S_PERSIST_WRITE: u64 = 16;
 
 /// Max bytes for sandbox snapshot/restore round-trips.
 const J_SNAP_MAX: u64 = 8192;
@@ -247,6 +249,50 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                             core::ptr::write(p.add(i as usize), buf[i as usize]);
                         }
                     }
+                    n as u64
+                }
+            }
+        }
+        S_PERSIST_READ => {
+            // Copy the persisted image into a user buffer: a1=ptr, a2=cap.
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if a2 == 0 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = alloc::vec![0u8; a2 as usize];
+                let n = crate::persist::read(&mut buf);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    let p = a1 as *mut u8;
+                    unsafe {
+                        for i in 0..n {
+                            core::ptr::write(p.add(i as usize), buf[i as usize]);
+                        }
+                    }
+                    n as u64
+                }
+            }
+        }
+        S_PERSIST_WRITE => {
+            // Replace the persisted image: a1=ptr, a2=len.
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if a2 == 0 || a2 > (8 * 1024 * 1024 - 16) || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = alloc::vec![0u8; a2 as usize];
+                let p = a1 as *const u8;
+                unsafe {
+                    for i in 0..a2 as usize {
+                        buf[i] = core::ptr::read(p.add(i));
+                    }
+                }
+                let n = crate::persist::write(&buf);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
                     n as u64
                 }
             }
