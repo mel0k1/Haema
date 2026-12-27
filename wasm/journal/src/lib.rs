@@ -1,16 +1,16 @@
-//! freestanding journal guest: runs inside the kernel's WASM sandbox
-//! (wasmi), no imports — the DB lives in guest linear memory. The row
-//! schema mirrors the bsqlite `journal` table (id, seq, source, level,
-//! message) so the sandbox and the Blood server stay in lockstep.
-//!
-//! Feed contract: `journal_feed(ptr, len)` parses lines "source|message\n"
-//! from linear memory and appends rows; returns rows added.
+
+
+
+
+
+
+
 #![no_std]
 #![no_main]
 
 use core::panic::PanicInfo;
 
-const MAX_ROWS: usize = 1024;
+const MAX_ROWS: usize = 2048;
 const SRC_MAX: usize = 16;
 const MSG_MAX: usize = 96;
 const SCRATCH_LEN: usize = 65536;
@@ -90,8 +90,8 @@ fn add_row(line: &[u8]) -> bool {
     }
 }
 
-/// Host writes the batch into the scratch area first (journal_scratch()
-/// gives the offset), then calls journal_feed(scratch, len).
+
+
 #[no_mangle]
 pub extern "C" fn journal_feed(ptr: u32, len: u32) -> i64 {
     let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) };
@@ -113,20 +113,20 @@ pub extern "C" fn journal_feed(ptr: u32, len: u32) -> i64 {
     added
 }
 
-/// Offset of the scratch buffer in linear memory (u32).
+
 #[no_mangle]
 pub extern "C" fn journal_scratch() -> i32 {
     unsafe { SCRATCH.as_mut_ptr() as i32 }
 }
 
-/// Total rows appended so far.
+
 #[no_mangle]
 pub extern "C" fn journal_rows() -> i64 {
     unsafe { COUNT as i64 }
 }
 
-/// Copies the last row as "source|message" into `ptr` (max `cap` bytes);
-/// returns the length, or -1 when the journal is empty.
+
+
 #[no_mangle]
 pub extern "C" fn journal_last_msg(ptr: u32, cap: u32) -> i64 {
     unsafe {
@@ -158,9 +158,9 @@ pub extern "C" fn journal_last_msg(ptr: u32, cap: u32) -> i64 {
     }
 }
 
-/// Re-initializes journal state. The kernel zeroes guest memory after
-/// instantiation (it cannot rely on data segments), so counters are set
-/// here instead of in static initializers.
+
+
+
 #[no_mangle]
 pub extern "C" fn journal_init() -> i64 {
     unsafe {
@@ -204,9 +204,9 @@ fn put_byte(base: *mut u8, pos: &mut usize, cap: usize, b: u8) {
     *pos += 1;
 }
 
-/// Serializes all rows as "seq|level|source|message\n" lines into guest
-/// memory at `ptr` (capacity `cap`); returns the byte count (may exceed cap,
-/// trailing bytes are dropped).
+
+
+
 #[no_mangle]
 pub extern "C" fn journal_dump(ptr: u32, cap: u32) -> i64 {
     unsafe {
@@ -299,8 +299,8 @@ fn load_row(line: &[u8]) -> bool {
     }
 }
 
-/// Restores rows from "seq|level|source|message\n" lines at `ptr`; resets
-/// journal state first; returns the number of rows loaded.
+
+
 #[no_mangle]
 pub extern "C" fn journal_load(ptr: u32, len: u32) -> i64 {
     unsafe {
@@ -332,7 +332,7 @@ pub extern "C" fn journal_load(ptr: u32, len: u32) -> i64 {
     }
 }
 
-/// Current sequence counter (next row gets this).
+
 #[no_mangle]
 pub extern "C" fn journal_next_seq() -> i32 {
     unsafe { NEXT_SEQ as i32 }

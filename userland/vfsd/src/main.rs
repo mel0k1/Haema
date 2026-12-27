@@ -27,8 +27,8 @@ const KIND_CONSOLE: u64 = 1;
 const KIND_FILE: u64 = 2;
 const KIND_APPEND: u64 = 3;
 const KIND_SNAP: u64 = 4;
-const LOG_CAP: usize = 32768;
-const SNAP_CAP: usize = 65536;
+const LOG_CAP: usize = 65536;
+const SNAP_CAP: usize = 131072;
 
 struct RamFile {
     name: &'static [u8],
@@ -54,17 +54,17 @@ static FILES: [RamFile; 4] = [
     },
 ];
 
-/// Backing store of the append-mode journal file.
+
 static mut LOG_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
 static mut LOG_LEN: usize = 0;
 static mut SNAP_BUF: [u8; SNAP_CAP] = [0; SNAP_CAP];
 static mut SNAP_LEN: usize = 0;
 
-/// Persisted-tree image staging buffer: magic + log + snapshot lengths.
-const PERSIST_CAP: usize = 131072;
+
+const PERSIST_CAP: usize = 262144;
 static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
 
-const TREE_MAGIC: u64 = 0x4854_5245_3100_0000; // "HTRE1\0\0"
+const TREE_MAGIC: u64 = 0x4854_5245_3100_0000; 
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_KIND: [u64; MAX_FD] = [0; MAX_FD];
@@ -111,8 +111,8 @@ fn get_u64(b: &[u8], at: usize) -> u64 {
     v
 }
 
-/// Serializes the mutable tree (klog append buffer + snapshot) into the
-/// host-file-backed persistent region. Cheap: tens of KiB per save.
+
+
 fn persist_save() {
     unsafe {
         let b = &mut PERSIST_BUF;
@@ -132,7 +132,7 @@ fn persist_save() {
     }
 }
 
-/// Restores the tree image saved by a previous boot, if present.
+
 fn persist_load() {
     let n = sys(SYS_PERSIST_READ, unsafe { PERSIST_BUF.as_mut_ptr() } as u64, PERSIST_CAP as u64, 0);
     if n <= 24 {

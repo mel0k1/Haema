@@ -11,10 +11,10 @@ const SYS_YIELD: u64 = 4;
 const SYS_SEND: u64 = 6;
 const SYS_WHOIS: u64 = 10;
 
-/// Journal mailbox service id for S_WHOIS.
+
 const WHO_JOURNAL: u64 = 2;
 
-/// Wire tags matching haema.protocol (5-word frames, kernel ipc::Message).
+
 const WIRE_BATCH: u64 = 0xa11ce_ba7c;
 const WIRE_DATA: u64 = 0xda7a_0001;
 const WIRE_IDLE: u64 = 0x1d1e_1d1e;
@@ -71,9 +71,9 @@ fn pack64(b: &[u8], at: usize) -> u64 {
     w
 }
 
-/// Sends one batch as a header frame plus ceil(len/32) data frames. Every
-/// frame is retried until the mailbox ring accepts it, so a batch is never
-/// torn: the receiver sees whole batches only, in send order.
+
+
+
 fn send_frames(mbox: u64, batch_no: u64, data: &[u8]) {
     let n = ((data.len() + CHUNK - 1) / CHUNK) as u64;
     let h = [WIRE_BATCH, batch_no, data.len() as u64, n, 0];
@@ -117,8 +117,8 @@ fn run() -> ! {
         }
         let n = sys(SYS_KLOG_READ, buf.as_mut_ptr() as u64, 512, 0);
         if n <= 0 {
-            // ring drained: tell the journal when it is time to snapshot,
-            // after a short debounce so a writer mid-burst is not cut off
+            
+            
             if was_busy {
                 idle_reads += 1;
                 if idle_reads >= 16 {
@@ -138,8 +138,8 @@ fn run() -> ! {
         drained += n as u64;
         batches += 1;
         send_frames(mbox, batches, &buf[..n as usize]);
-        // pace the burst: give the receiver a slice between batches so the
-        // kernel pending-stash never overflows and tears a batch
+        
+        
         sys(SYS_YIELD, 0, 0, 0);
         journaled += n as u64;
         if batches % 100 == 1 {

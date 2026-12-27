@@ -8,12 +8,12 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 const RING_CAP: usize = 16384;
 
-/// Lock-free log ring: one writer (kernel log calls) and one reader (klogd
-/// via S_KLOG_READ). Indices grow monotonically; a slot belongs to whichever
-/// side currently owns its index, so plain buffer access is race-free and
-/// UnsafeCell suffices. If the writer laps the reader, the reader may observe
-/// overwritten bytes — same overwrite semantics as before, klogd drains
-/// faster than the kernel logs.
+
+
+
+
+
+
 struct Ring {
     buf: UnsafeCell<[u8; RING_CAP]>,
     head: AtomicUsize,

@@ -14,7 +14,7 @@ pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize)
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memmove(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-    // Overlap-safe: copy backwards when dest > src, forwards otherwise.
+    
     core::arch::naked_asm!(
         "mov rax, rdi",
         "mov rcx, rdx",

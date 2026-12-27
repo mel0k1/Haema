@@ -28,9 +28,9 @@ pub struct Task {
     pub mbox: u64,
     pub caps: u64,
     pub sysc: bool,
-    /// Messages pulled off the mailbox while waiting for a different reply
-    /// (vfs_roundtrip); delivered first by the next S_RECV. A plain Copy
-    /// ring plus a count: garbage tail bytes are harmless by construction.
+    
+    
+    
     pub pending: [crate::ipc::Message; PENDING_CAP],
     pub pending_len: usize,
 }
@@ -196,10 +196,10 @@ pub fn task_mbox(id: u64) -> u64 {
     }
 }
 
-/// Stashes a message that S_RECV did not want (vfs_roundtrip); the next
-/// S_RECV hands it back before touching the mailbox again. Full stash
-/// drops the message — the kernel ring is the source of truth, klogd
-/// batches re-send in order anyway.
+
+
+
+
 pub fn stash_current(m: crate::ipc::Message) {
     let mut s = SCHED.lock();
     let cur = s.current;
@@ -210,7 +210,7 @@ pub fn stash_current(m: crate::ipc::Message) {
     }
 }
 
-/// Takes the oldest stashed message, if any.
+
 pub fn take_pending_current() -> Option<crate::ipc::Message> {
     let mut s = SCHED.lock();
     let cur = s.current;
@@ -228,8 +228,8 @@ pub fn take_pending_current() -> Option<crate::ipc::Message> {
     Some(m)
 }
 
-/// Takes a stashed REPLY_MAGIC message, if the stash holds one, without
-/// touching the other stashed frames.
+
+
 pub fn take_reply_current() -> Option<crate::ipc::Message> {
     let mut s = SCHED.lock();
     let cur = s.current;
@@ -339,9 +339,9 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
 
 pub fn yield_handler(frame: *mut u64) -> u64 {
     let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
-    // Wake raced ahead of the block: a message is already queued, so the
-    // task must not block. Pop it into the task's stash and resume: the
-    // next S_RECV hands it back first (try_recv would otherwise drop it).
+    
+    
+    
     if mbox != 0 {
         if let Some(m) = ipc::try_recv(mbox) {
             stash_current(m);

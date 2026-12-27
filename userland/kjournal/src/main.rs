@@ -16,18 +16,18 @@ const SYS_JSNAP: u64 = 12;
 const SYS_JLOAD: u64 = 13;
 const SYS_JLAST: u64 = 14;
 
-/// Wire tags matching haema.protocol (5-word frames, kernel ipc::Message).
+
 const WIRE_BATCH: u64 = 0xa11ce_ba7c;
 const WIRE_DATA: u64 = 0xda7a_0001;
 const WIRE_TX: u64 = 0x7e1a_b1e7;
 const WIRE_IDLE: u64 = 0x1d1e_1d1e;
 const CHUNK: usize = 32;
 
-/// The ramfs append file served by vfsd.
+
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
 
-/// Sandbox journal snapshot file: sandbox rows are dumped here (vfsd-backed)
-/// and reloaded at startup when present.
+
+
 const SNAP_PATH: &[u8] = b"/var/log/journal.snapshot";
 
 fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
@@ -78,8 +78,8 @@ static mut TX_NO: u64 = 0;
 static mut FEED: [u8; 4096] = [0; 4096];
 static mut WASM_SEEN: bool = false;
 static mut SNAP_DONE: bool = false;
-static mut SNAP: [u8; 65536] = [0; 65536];
-static mut BACK: [u8; 65536] = [0; 65536];
+static mut SNAP: [u8; 131072] = [0; 131072];
+static mut BACK: [u8; 131072] = [0; 131072];
 static mut TX_LAST_SEEN: bool = false;
 
 fn put(out: &mut [u8], pos: &mut usize, b: u8) {
@@ -89,7 +89,7 @@ fn put(out: &mut [u8], pos: &mut usize, b: u8) {
     }
 }
 
-/// Minimal RFC 8259 string escaping for kernel serial text (ASCII).
+
 fn escape(out: &mut [u8], pos: &mut usize, b: u8) {
     match b {
         b'"' | b'\\' => {
@@ -139,7 +139,7 @@ fn put_dec(out: &mut [u8], pos: &mut usize, mut v: u64) {
     }
 }
 
-/// Appends one JSONL line for `raw` (batch `no`, line `idx`) via vfsd.
+
 fn write_line(fd: i64, no: u64, idx: u64, raw: &[u8]) {
     let line = unsafe { &mut LINE };
     let mut pos = 0usize;
@@ -170,7 +170,7 @@ fn write_line(fd: i64, no: u64, idx: u64, raw: &[u8]) {
     let _ = sys(SYS_WRITE, fd as u64, line.as_ptr() as u64, pos as u64);
 }
 
-/// Splits the reassembled batch into lines and journals each one.
+
 fn journal_batch(fd: i64, no: u64) -> u64 {
     let data = unsafe { &BATCH[..BATCH_LEN] };
     let mut idx = 0u64;
@@ -194,8 +194,8 @@ fn journal_batch(fd: i64, no: u64) -> u64 {
     lines
 }
 
-/// Feeds "source|message\n" lines to the kernel WASM journal sandbox
-/// (S_JFEED copies them into guest memory). Returns sandbox rows or <0.
+
+
 fn feed_sandbox(lines: &[u8]) -> i64 {
     let feed = unsafe { &mut FEED };
     let n = if lines.len() < feed.len() { lines.len() } else { feed.len() };
@@ -203,7 +203,7 @@ fn feed_sandbox(lines: &[u8]) -> i64 {
     sys(SYS_JFEED, feed.as_ptr() as u64, n as u64, 0)
 }
 
-/// Builds "klogd|<line>\n" lines for a drained batch and feeds the sandbox.
+
 fn feed_batch() -> i64 {
     let feed = unsafe { &mut FEED };
     let data = unsafe { &BATCH[..BATCH_LEN] };
@@ -250,7 +250,7 @@ fn feed_batch() -> i64 {
     feed_sandbox(&feed[..pos])
 }
 
-/// Appends one JSONL record line {"kind":"record","tx":N,"key":..,"val":..}.
+
 fn write_record(fd: i64, no: u64, key: &[u8], val: &[u8]) {
     let line = unsafe { &mut LINE };
     let mut pos = 0usize;
@@ -276,8 +276,8 @@ fn write_record(fd: i64, no: u64, key: &[u8], val: &[u8]) {
     let _ = sys(SYS_WRITE, fd as u64, line.as_ptr() as u64, pos as u64);
 }
 
-/// Journals one completed record transaction: key=value lines go to the
-/// JSONL file and to the WASM journal sandbox.
+
+
 fn journal_tx(fd: i64, no: u64) -> u64 {
     let data = unsafe { &TX_BUF[..TX_LEN] };
     let mut rows = 0u64;
@@ -351,7 +351,7 @@ fn journal_tx(fd: i64, no: u64) -> u64 {
     rows
 }
 
-/// Writes `bytes` to `path` via vfsd; returns the fd or <0.
+
 fn write_file(path: &[u8], bytes: &[u8]) -> i64 {
     let fd = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
     if fd < 0 {
@@ -366,7 +366,7 @@ fn write_file(path: &[u8], bytes: &[u8]) -> i64 {
     }
 }
 
-/// Reads up to `out.len()` bytes from `path`; returns the count or <0.
+
 fn read_file(path: &[u8], out: &mut [u8]) -> i64 {
     let fd = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
     if fd < 0 {
@@ -377,9 +377,9 @@ fn read_file(path: &[u8], out: &mut [u8]) -> i64 {
     n
 }
 
-/// Startup restore: if a sandbox snapshot file exists, load it into the
-/// sandbox. With the current ramfs this fires only within one boot, but the
-/// flow is the durable one once vfsd gains a block-backed tree.
+
+
+
 fn restore_sandbox() {
     let snap = unsafe { &mut SNAP };
     let n = read_file(SNAP_PATH, snap);
@@ -398,12 +398,12 @@ fn restore_sandbox() {
     }
 }
 
-/// After the first non-empty feed: dump sandbox rows to the snapshot file,
-/// then read it back and reload it into the sandbox — the dump -> file ->
-/// load round-trip is the persistence contract, proven once at boot.
+
+
+
 fn snapshot_roundtrip(verbose: bool) {
-    // The dump must always track the journal, but prints only happen once
-    // (they re-enter the ring, so repeated verbose snapshots would loop).
+    
+    
     let snap = unsafe { &mut SNAP };
     let n = sys(SYS_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
     if n <= 0 {
@@ -440,7 +440,7 @@ fn snapshot_roundtrip(verbose: bool) {
     }
 }
 
-/// One-shot tail read: klog the sandbox journal's last row message.
+
 fn log_last_row() {
     unsafe {
         if TX_LAST_SEEN {
@@ -476,8 +476,8 @@ fn run() -> ! {
         let mut m = [0u64; 5];
         sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
         if m[0] == WIRE_BATCH || m[0] == WIRE_TX {
-            // A header always starts a new frame run; a torn previous run is
-            // abandoned (klogd never tears, but interleaving is possible).
+            
+            
             unsafe {
                 CUR_TAG = m[0];
                 if m[0] == WIRE_BATCH {
@@ -491,7 +491,7 @@ fn run() -> ! {
                 }
             }
         } else if m[0] == WIRE_IDLE {
-            // kernel ring drained: refresh the snapshot quietly
+            
             unsafe {
                 if WASM_SEEN {
                     snapshot_roundtrip(false);

@@ -3,18 +3,18 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use spin::Mutex;
 use wasmi::{Engine, Linker, Memory, Module, Store, TypedFunc};
 
-/// The freestanding bsqlite-mirror journal: a WASM sandbox hosted by the
-/// kernel. The guest (wasm/journal, no imports, exports memory + journal_*)
-/// keeps the row schema of the Blood journal table (seq, level, source,
-/// message) in its linear memory; kjournal feeds batches and record
-/// transactions through S_JFEED.
+
+
+
+
+
 static SANDBOX: Mutex<Option<Sandbox>> = Mutex::new(None);
 static READY: AtomicBool = AtomicBool::new(false);
 static LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// Guest call ABI. Plain: the Rust guest (journal_scratch-owned buffer,
-/// (ptr, len) exports). Handle: the Blood guest — its state box handle is
-/// returned by journal_init and passed as the first u64 argument.
+
+
+
 enum Abi {
     Plain {
         feed: TypedFunc<(u32, u32), i64>,
@@ -40,7 +40,7 @@ struct Sandbox {
     abi: Abi,
 }
 
-/// Loads the journal.wasm module (ISO module 4) and instantiates it.
+
 pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
     let Some(bytes) = module_bytes else {
         crate::log::puts("wasm: no journal module\n");
@@ -77,8 +77,8 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
             return;
         }
     };
-    // Silent retry: the first real write of a fresh instance can trap
-    // (guest runtime first-use); the instance stays usable afterwards.
+    
+    
     let init_ret: i64 = {
         let mut ret = -1i64;
         for _ in 0..3 {
@@ -92,12 +92,12 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
         }
         ret
     };
-    // Scratch resolution. Plain guests export journal_scratch; handle-ABI
-    // guests (non-zero init return) get host-scratch: fresh pages appended
-    // to linear memory via memory.grow — the host-scratch fallback. Data
-    // segments are NOT zeroed: the Blood guest relies on its own data.
-    // Ok is always success: 0 = plain ABI, non-zero = the Blood state box
-    // handle (i64 view of a u64 handle, typically negative).
+    
+    
+    
+    
+    
+    
     let scratch_off: u32 = if (init_ret as u64) > 0 {
         match memory.grow(&mut store, wasmi::core::Pages::from(2u16)) {
             Ok(old) => u32::from(old) * 65536,
@@ -212,8 +212,8 @@ fn host_scratch(memory: &Memory, store: &mut Store<()>) -> u32 {
     }
 }
 
-/// Feeds one batch of "source|message" lines into the sandbox journal.
-/// Returns the sandbox row count, or -1 when the sandbox is not ready.
+
+
 pub fn feed(lines: &[u8]) -> i64 {
     for _ in 0..3 {
         let r = feed_once(lines);
@@ -254,8 +254,8 @@ fn feed_once(lines: &[u8]) -> i64 {
             }
         }
     };
-    // Log the first non-empty feed only: kernel log lines drain into the
-    // klog ring and would otherwise feed themselves.
+    
+    
     if rows > 0 && !LOGGED.swap(true, Ordering::Relaxed) {
         crate::log::puts("wasm: +");
         crate::log::dec64(rows as u64);
@@ -267,8 +267,8 @@ fn feed_once(lines: &[u8]) -> i64 {
 }
 
 
-/// Serializes sandbox rows ("seq|level|source|message\n" lines) into `buf`;
-/// returns the byte count, or a negative error.
+
+
 pub fn dump(buf: &mut [u8]) -> i64 {
     for _ in 0..3 {
         let r = dump_once(buf);
@@ -311,8 +311,8 @@ fn dump_once(buf: &mut [u8]) -> i64 {
     n as i64
 }
 
-/// Restores rows from "seq|level|source|message\n" lines; resets the
-/// sandbox first; returns the row count, or a negative error.
+
+
 pub fn load(bytes: &[u8]) -> i64 {
     for _ in 0..3 {
         let r = load_once(bytes);
@@ -348,8 +348,8 @@ fn load_once(bytes: &[u8]) -> i64 {
     r
 }
 
-/// Copies the last row's message into `buf`; returns the length, or a
-/// negative error (-1 includes "sandbox not ready").
+
+
 pub fn last_msg(buf: &mut [u8]) -> i64 {
     for _ in 0..3 {
         let r = last_msg_once(buf);

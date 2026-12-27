@@ -23,8 +23,8 @@ pub const S_JLAST: u64 = 14;
 pub const S_PERSIST_READ: u64 = 15;
 pub const S_PERSIST_WRITE: u64 = 16;
 
-/// Max bytes for sandbox snapshot/restore round-trips.
-const J_SNAP_MAX: u64 = 65536;
+
+const J_SNAP_MAX: u64 = 131072;
 
 pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;
@@ -39,7 +39,7 @@ const E_IO: u64 = 6;
 
 const KLOG_MAX: u64 = 4096;
 const PATH_MAX: u64 = 256;
-const IO_MAX: u64 = 65536;
+const IO_MAX: u64 = 131072;
 
 static VFS_MBOX: AtomicU64 = AtomicU64::new(0);
 static JOURNAL_MBOX: AtomicU64 = AtomicU64::new(0);
@@ -188,7 +188,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             }
         }
         S_JSNAP => {
-            // Dump sandbox rows into a user buffer: a1=ptr, a2=cap.
+            
             if sched::current_caps() & CAP_KLOG == 0 {
                 neg(E_PERM)
             } else if a2 == 0 || a2 > J_SNAP_MAX || !mm::user_range_ok(a1, a2) {
@@ -210,7 +210,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             }
         }
         S_JLOAD => {
-            // Restore sandbox rows from a user buffer: a1=ptr, a2=len.
+            
             if sched::current_caps() & CAP_KLOG == 0 {
                 neg(E_PERM)
             } else if a2 == 0 || a2 > J_SNAP_MAX || !mm::user_range_ok(a1, a2) {
@@ -232,7 +232,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             }
         }
         S_JLAST => {
-            // Copy the last row's message into a user buffer: a1=ptr, a2=cap.
+            
             if sched::current_caps() & CAP_KLOG == 0 {
                 neg(E_PERM)
             } else if a2 == 0 || a2 > J_SNAP_MAX || !mm::user_range_ok(a1, a2) {
@@ -254,7 +254,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             }
         }
         S_PERSIST_READ => {
-            // Copy the persisted image into a user buffer: a1=ptr, a2=cap.
+            
             if sched::current_caps() & CAP_VFS == 0 {
                 neg(E_PERM)
             } else if a2 == 0 || !mm::user_range_ok(a1, a2) {
@@ -276,7 +276,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             }
         }
         S_PERSIST_WRITE => {
-            // Replace the persisted image: a1=ptr, a2=len.
+            
             if sched::current_caps() & CAP_VFS == 0 {
                 neg(E_PERM)
             } else if a2 == 0 || a2 > (8 * 1024 * 1024 - 16) || !mm::user_range_ok(a1, a2) {

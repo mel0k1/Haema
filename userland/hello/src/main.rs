@@ -14,7 +14,7 @@ const SYS_EXIT: u64 = 7;
 const SYS_KLOG: u64 = 8;
 const SYS_WHOIS: u64 = 10;
 
-/// Wire tags matching haema.protocol (5-word frames, kernel ipc::Message).
+
 const WIRE_TX: u64 = 0x7e1a_b1e7;
 const WIRE_DATA: u64 = 0xda7a_0001;
 
@@ -51,9 +51,9 @@ fn pack64(b: &[u8], at: usize) -> u64 {
     w
 }
 
-/// Sends one record transaction ("event=boot-ok", "app=hello") to the
-/// kjournal mailbox over IPC, retrying until the journal task is up and the
-/// mailbox accepts every frame.
+
+
+
 fn send_record_tx() {
     let payload = b"event=boot-ok\napp=hello\n";
     let n = ((payload.len() + 31) / 32) as u64;
@@ -124,8 +124,8 @@ fn run() -> ! {
         b"hello: ring 3 syscall ok\n".as_ptr() as u64,
         25,
     );
-    // journal stress: 300 extra lines so the wasm snapshot outgrows the old
-    // 8 KiB cap and exercises the expanded snapshot/persist chain
+    
+    
     let mut i: u64 = 0;
     while i < 300 {
         let mut s = *b"hello: stress line 000\n";

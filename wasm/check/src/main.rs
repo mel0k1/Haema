@@ -1,9 +1,9 @@
-//! Host-side check for the freestanding journal guests: loads a .wasm
-//! with wasmi and verifies the full journal contract — feed, rows,
-//! last_msg tail read, and the dump/load snapshot round-trip. Works for
-//! both the Rust guest (wasm/journal, plain (ptr,len) ABI) and the
-//! persistent Blood guest (wasm/jguest, handle-first ABI selected by
-//! init's non-zero return).
+
+
+
+
+
+
 
 use std::process::exit;
 
@@ -45,8 +45,8 @@ fn main() {
         .get_typed_func::<(), i64>(&store, "journal_init")
         .expect("journal_init export");
 
-    // init returns the state box handle in the blood ABI (non-zero); the
-    // first real insert of a fresh instance can still trap, so retry.
+    
+    
     let mut h: u64 = 0;
     let mut ok = false;
     for attempt in 0..4 {
@@ -150,7 +150,7 @@ fn main() {
     assert_eq!(got, b"app|event=boot-ok", "last message matches tail");
     println!("rows={} last={}", n, String::from_utf8_lossy(got));
 
-    // snapshot round-trip: dump rows, load them back, verify state
+    
     let mut snap = vec![0u8; 4096];
     memory.write(&mut store, scratch, &snap).expect("write3");
     let dn = if blood {

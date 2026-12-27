@@ -33,7 +33,7 @@ unsafe fn rd64(p: *const u8, off: u64) -> u64 {
     unsafe { core::ptr::read_unaligned(p.add(off as usize) as *const u64) }
 }
 
-/// Copy of ISO module `i` bytes (Limine loads modules into mapped memory).
+
 pub fn module_bytes(i: u64) -> Option<alloc::vec::Vec<u8>> {
     if i >= MOD_COUNT.load(Ordering::Relaxed) {
         return None;
