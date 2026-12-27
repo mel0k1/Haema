@@ -29,6 +29,8 @@ pub const S_NET_SEND: u64 = 19;
 pub const S_NET_RECV: u64 = 20;
 pub const S_NET_CLOSE: u64 = 21;
 pub const S_NET_TIME: u64 = 22;
+pub const S_NET_LISTEN: u64 = 23;
+pub const S_NET_ACCEPT: u64 = 24;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -350,6 +352,24 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             }
         }
         S_NET_TIME => crate::irq::TICKS.load(Ordering::Relaxed),
+        S_NET_LISTEN => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else if a1 == 0 || a1 > 65535 {
+                neg(E_INVAL)
+            } else {
+                net::usock_listen(a1 as u16, a2 as usize) as u64
+            }
+        }
+        S_NET_ACCEPT => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else if !mm::user_range_ok(a2, 8) {
+                neg(E_INVAL)
+            } else {
+                net::usock_accept(a2 as *mut u8) as u64
+            }
+        }
         _ => neg(E_INVAL),
     };
     unsafe { *frame.add(15) = ret };

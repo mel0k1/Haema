@@ -15,13 +15,14 @@ const MTU: usize = 1514;
 
 static NET: Mutex<Option<Stack>> = Mutex::new(None);
 static NET_STATE: AtomicU64 = AtomicU64::new(0);
-static ECHO_BUF: Mutex<[u8; 2048]> = Mutex::new([0; 2048]);
-static mut RX_STOR: [u8; 8192] = [0; 8192];
-static mut TX_STOR: [u8; 8192] = [0; 8192];
 static mut STACK_STOR: [SocketStorage; 32] = [SocketStorage::EMPTY; 32];
 static mut US_RX: [[u8; 8192]; 16] = [[0; 8192]; 16];
 static mut US_TX: [[u8; 8192]; 16] = [[0; 8192]; 16];
 static US_SLOTS: Mutex<[Option<SocketHandle>; 16]> = Mutex::new([None; 16]);
+static US_GEN: Mutex<[u64; 16]> = Mutex::new([0; 16]);
+static LST_PORT: AtomicU64 = AtomicU64::new(0);
+static LST_SLOTS: Mutex<[usize; 8]> = Mutex::new([16; 8]);
+static LST_N: AtomicU64 = AtomicU64::new(0);
 static NEXT_PORT: AtomicU64 = AtomicU64::new(40960);
 static IRQ_COUNT: AtomicU64 = AtomicU64::new(0);
 static IRQ_DBG: AtomicU64 = AtomicU64::new(0);
@@ -119,8 +120,6 @@ struct Stack {
     dev: Dev,
     iface: Interface,
     sockets: SocketSet<'static>,
-    sock: SocketHandle,
-    banner: bool,
 }
 
 pub fn init() {
@@ -236,22 +235,12 @@ pub fn init() {
             32,
         )
     };
-    let mut sockets = SocketSet::new(stor);
-    let rx: &mut [u8] = unsafe { &mut *(&raw mut RX_STOR) };
-    let tx: &mut [u8] = unsafe { &mut *(&raw mut TX_STOR) };
-    let socket = tcp::Socket::new(tcp::SocketBuffer::new(rx), tcp::SocketBuffer::new(tx));
-    let sock = sockets.add(socket);
-    if sockets.get_mut::<tcp::Socket>(sock).listen(1234).is_err() {
-        log::puts("net: listen failed\n");
-        return;
-    }
+    let sockets = SocketSet::new(stor);
     let mut g = NET.lock();
     *g = Some(Stack {
         dev,
         iface,
         sockets,
-        sock,
-        banner: false,
     });
     NET_STATE.store(1, Ordering::Relaxed);
     log::puts("net: e1000 up ip=10.0.2.15 echo tcp:1234\n");
@@ -286,27 +275,6 @@ pub fn irq_handler() {
 fn process(st: &mut Stack) {
     let now = Instant::from_millis(crate::irq::TICKS.load(Ordering::Relaxed) as i64);
     st.iface.poll(now, &mut st.dev, &mut st.sockets);
-    let sock = st.sockets.get_mut::<tcp::Socket>(st.sock);
-    match sock.state() {
-        smoltcp::socket::tcp::State::Closed => {
-            let _ = sock.listen(1234);
-            st.banner = false;
-        }
-        smoltcp::socket::tcp::State::Established => {
-            if !st.banner {
-                let _ = sock.send_slice(b"haema net: tcp echo ready\n");
-                st.banner = true;
-                log::puts("net: echo conn\n");
-            }
-            let mut buf = ECHO_BUF.lock();
-            if let Ok(n) = sock.recv_slice(&mut buf[..]) {
-                if n > 0 {
-                    let _ = sock.send_slice(&buf[..n]);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 
@@ -339,17 +307,24 @@ pub fn usock_connect(ip: u32, port: u16) -> i64 {
     }
     let h = st.sockets.add(s);
     slots[ui] = Some(h);
-    ui as i64
+    let gtag = (*US_GEN.lock())[ui];
+    ((ui as u64) | (gtag << 4)) as i64
 }
 
 fn with_user_sock<R>(h: u64, f: impl FnOnce(&mut tcp::Socket) -> R) -> Option<R> {
-    if h >= 16 {
+    let slot = (h & 0xf) as usize;
+    let gtag = h >> 4;
+    if slot >= 16 {
         return None;
     }
     let mut g = NET.try_lock()?;
     let st = g.as_mut()?;
-    let mut slots = US_SLOTS.lock();
-    let sh = slots[h as usize]?;
+    let slots = US_SLOTS.lock();
+    let gens = US_GEN.lock();
+    if gens[slot] != gtag {
+        return None;
+    }
+    let sh = slots[slot]?;
     Some(f(st.sockets.get_mut::<tcp::Socket>(sh)))
 }
 
@@ -384,7 +359,9 @@ pub fn usock_recv(h: u64, buf: *mut u8, len: usize) -> i64 {
 }
 
 pub fn usock_close(h: u64) -> i64 {
-    if h >= 16 {
+    let slot = (h & 0xf) as usize;
+    let gtag = h >> 4;
+    if slot >= 16 {
         return -2i64;
     }
     let mut g = NET.lock();
@@ -392,11 +369,123 @@ pub fn usock_close(h: u64) -> i64 {
         return -6i64;
     };
     let mut slots = US_SLOTS.lock();
-    let Some(sh) = slots[h as usize].take() else {
+    let mut gens = US_GEN.lock();
+    if gens[slot] != gtag {
+        return -2i64;
+    }
+    let Some(sh) = slots[slot].take() else {
         return -2i64;
     };
     st.sockets.get_mut::<tcp::Socket>(sh).close();
     st.sockets.remove(sh);
+    gens[slot] += 1;
+    0
+}
+
+pub fn usock_listen(port: u16, backlog: usize) -> i64 {
+    if NET_STATE.load(Ordering::Relaxed) == 0 {
+        return -6i64;
+    }
+    if backlog == 0 || backlog > 4 {
+        return -2i64;
+    }
+    if LST_N.load(Ordering::Relaxed) > 0 {
+        return -5i64;
+    }
+    let mut g = NET.lock();
+    let Some(st) = g.as_mut() else {
+        return -6i64;
+    };
+    let mut slots = US_SLOTS.lock();
+    let mut lst = LST_SLOTS.lock();
+    for b in 0..backlog {
+        let Some(ui) = (0..16usize).find(|i| slots[*i].is_none()) else {
+            return -5i64;
+        };
+        let rx: &'static mut [u8] =
+            unsafe { core::slice::from_raw_parts_mut(US_RX[ui].as_mut_ptr(), 8192) };
+        let tx: &'static mut [u8] =
+            unsafe { core::slice::from_raw_parts_mut(US_TX[ui].as_mut_ptr(), 8192) };
+        let mut sk = tcp::Socket::new(tcp::SocketBuffer::new(rx), tcp::SocketBuffer::new(tx));
+        if sk.listen(port).is_err() {
+            return -6i64;
+        }
+        let h = st.sockets.add(sk);
+        slots[ui] = Some(h);
+        lst[b] = ui;
+    }
+    LST_PORT.store(port as u64, Ordering::Relaxed);
+    LST_N.store(backlog as u64, Ordering::Relaxed);
+    log::puts("net: listen tcp:");
+    log::dec64(port as u64);
+    log::puts(" backlog ");
+    log::dec64(backlog as u64);
+    log::putc(b'\n');
+    0
+}
+
+pub fn usock_accept(peer_out: *mut u8) -> i64 {
+    if NET_STATE.load(Ordering::Relaxed) == 0 {
+        return -6i64;
+    }
+    let port = LST_PORT.load(Ordering::Relaxed) as u16;
+    let n = LST_N.load(Ordering::Relaxed) as usize;
+    if n == 0 {
+        return -2i64;
+    }
+    let mut g = NET.lock();
+    let Some(st) = g.as_mut() else {
+        return -6i64;
+    };
+    let mut slots = US_SLOTS.lock();
+    let mut lst = LST_SLOTS.lock();
+    let gens = US_GEN.lock();
+    for b in 0..n {
+        let ui = lst[b];
+        if ui >= 16 {
+            continue;
+        }
+        let Some(sh) = slots[ui] else {
+            continue;
+        };
+        let est = st.sockets.get_mut::<tcp::Socket>(sh).state()
+            == smoltcp::socket::tcp::State::Established;
+        if !est {
+            continue;
+        }
+        let Some(ep) = st.sockets.get_mut::<tcp::Socket>(sh).remote_endpoint() else {
+            continue;
+        };
+        if let smoltcp::wire::IpAddress::Ipv4(a) = ep.addr {
+            let o = a.octets();
+            unsafe {
+                core::ptr::write(peer_out, o[0]);
+                core::ptr::write(peer_out.add(1), o[1]);
+                core::ptr::write(peer_out.add(2), o[2]);
+                core::ptr::write(peer_out.add(3), o[3]);
+                core::ptr::write(peer_out.add(4), (ep.port >> 8) as u8);
+                core::ptr::write(peer_out.add(5), (ep.port & 0xff) as u8);
+                core::ptr::write(peer_out.add(6), 0);
+                core::ptr::write(peer_out.add(7), 0);
+            }
+        }
+        let Some(nui) = (0..16usize).find(|i| slots[*i].is_none()) else {
+            return -5i64;
+        };
+        let rx: &'static mut [u8] =
+            unsafe { core::slice::from_raw_parts_mut(US_RX[nui].as_mut_ptr(), 8192) };
+        let tx: &'static mut [u8] =
+            unsafe { core::slice::from_raw_parts_mut(US_TX[nui].as_mut_ptr(), 8192) };
+        let mut sk = tcp::Socket::new(tcp::SocketBuffer::new(rx), tcp::SocketBuffer::new(tx));
+        if sk.listen(port).is_err() {
+            return -6i64;
+        }
+        let nh = st.sockets.add(sk);
+        slots[nui] = Some(nh);
+        lst[b] = nui;
+        let hret = ((ui as u64) | (gens[ui] << 4)) as i64;
+        return hret;
+    }
     0
 }
 

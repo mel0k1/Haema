@@ -60,11 +60,21 @@ fn dec(mut v: u64, buf: &mut [u8]) -> usize {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
+    let r1 = conn_round();
+    let r2 = conn_round();
+    if r1 == 0 && r2 == 0 {
+        klog("netc: two conns ok\n");
+        exit(0);
+    }
+    exit(1);
+}
+
+fn conn_round() -> i64 {
     klog("netc: connect 10.0.2.2:9999\n");
     let h = sys(SYS_NET_CONNECT, DST_IP, DST_PORT, 0);
     if h < 0 {
         klog("netc: connect failed\n");
-        exit(1);
+        return -1i64;
     }
     let t0 = sys(SYS_NET_TIME, 0, 0, 0);
     loop {
@@ -74,11 +84,11 @@ pub extern "C" fn _start() -> ! {
         }
         if st == 0 {
             klog("netc: closed during connect\n");
-            exit(1);
+            return -1i64;
         }
         if sys(SYS_NET_TIME, 0, 0, 0) - t0 > 400 {
             klog("netc: connect timeout\n");
-            exit(1);
+            return -1i64;
         }
         sys(SYS_YIELD, 0, 0, 0);
     }
@@ -89,11 +99,11 @@ pub extern "C" fn _start() -> ! {
         n = sys(SYS_NET_SEND, h as u64, PAYLOAD.as_ptr() as u64, PAYLOAD.len() as u64);
         if n < 0 {
             klog("netc: send failed\n");
-            exit(1);
+            return -1i64;
         }
         if sys(SYS_NET_TIME, 0, 0, 0) - t0 > 400 {
             klog("netc: send timeout\n");
-            exit(1);
+            return -1i64;
         }
         if (n as usize) < PAYLOAD.len() {
             sys(SYS_YIELD, 0, 0, 0);
@@ -110,7 +120,7 @@ pub extern "C" fn _start() -> ! {
                 break;
             }
             klog("netc: recv eof\n");
-            exit(1);
+            return -1i64;
         }
         if r > 0 {
             got += r as usize;
@@ -131,7 +141,7 @@ pub extern "C" fn _start() -> ! {
     }
     if !found {
         klog("netc: recv timeout\n");
-        exit(1);
+        return -1i64;
     }
     klog("netc: echo ok ");
     let mut b = [0u8; 8];
@@ -139,7 +149,7 @@ pub extern "C" fn _start() -> ! {
     sys(SYS_KLOG, b.as_ptr() as u64, n as u64, 0);
     klog(" bytes\n");
     sys(SYS_NET_CLOSE, h as u64, 0, 0);
-    exit(0);
+    0
 }
 
 fn exit(code: u64) -> ! {

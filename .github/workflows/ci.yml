@@ -87,8 +87,27 @@ jobs:
                   d = c.recv(4096); c.sendall(d); c.close()
               except Exception:
                   break" > listener.log 2>&1 &
-          timeout 180 make run > serial1.log || true
-          cat listener.log || true
+          (timeout 180 make run > serial1.log || true) &
+          sleep 40
+          python3 -c "
+          import socket, time
+          for i in (1, 2):
+              for attempt in range(12):
+                  try:
+                      s = socket.create_connection(('127.0.0.1', 1234), timeout=10)
+                      break
+                  except Exception:
+                      time.sleep(10)
+              s.settimeout(15)
+              b = s.recv(100)
+              s.sendall(('haema-runner-%d' % i).encode())
+              time.sleep(1.0)
+              e = s.recv(100)
+              s.close()
+              assert b == b'haema netd: echo ready\n' and e == ('haema-runner-%d' % i).encode(), (b, e)
+          print('NETD HOSTFWD CLIENT PASS')" > fwdclient.log 2>&1 || true
+          cat fwdclient.log || true
+          wait
           cat serial1.log
           grep -q "vfsd: ramfs up" serial1.log
           grep -q "Haema 0.3: vfsd serves files from ring 3" serial1.log
@@ -99,8 +118,10 @@ jobs:
           grep -q "kjournal: wasm reloaded rows" serial1.log
           grep -q "kjournal: wasm last: app|app=hello" serial1.log
           grep -q "net: e1000 up" serial1.log
-          grep -q "netc: established" serial1.log
-          grep -q "netc: echo ok" serial1.log
+          grep -q "netc: two conns ok" serial1.log
+          grep -q "netd: listen tcp:1234" serial1.log
+          grep -q "netd: client 1 from" serial1.log
+          grep -q "netd: client 2 from" serial1.log
       - name: smoke test (boot 2, restore from snapshot)
         run: |
           timeout 180 make run > serial2.log || true
