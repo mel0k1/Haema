@@ -64,8 +64,6 @@ iso: boot userland wasm
 	@xorriso -as mkisofs -b limine-bios-cd.bin -no-emul-boot -boot-load-size 4 -boot-info-table --efi-boot limine-uefi-cd.bin -efi-boot-part --efi-boot-image --protective-msdos-label $(BUILD)/iso-root -o $(ISO)
 	@$(LIMINE_DIR)/limine bios-install $(ISO)
 
-# Host-file-backed NVDIMM: the guest's persistence region lives in this
-# file on the host, so tree writes survive a reset (two-boot smoke test).
 persist:
 	@[ -f $(BUILD)/persist.img ] || dd if=/dev/zero of=$(BUILD)/persist.img bs=1M count=8
 
