@@ -1,70 +1,85 @@
 # Роадмап
 
-Версии идут по нарастающей, каждая закрывает конкретные ограничения предыдущей. Список честный: то, чего нет в репозитории, здесь не заявлено как готовое.
+Версии идут по нарастающей, каждая закрывает ограничения предыдущей. Здесь нет заявлений о готовом, чего нет в репозитории.
 
 ## 0.1 - точка старта (готово)
 
 - Boot через Limine 12.12.0: entry на ассемблере, freestanding-рантайм Hare без стандартной библиотеки
-- GDT и IDT на Hare, заглушки 32 исключений с выводом номера вектора в serial
-- Serial на 16550, таблица проброски портов
-- Handoff-структура из десяти полей как единственная граница между Hare и Rust
-- Ядро: аллокатор фреймов по карте памяти Limine, маппинг страниц через крейт x86_64, куча 4 МиБ
-- Кооперативный планировщик с сохранением callee-saved регистров
-- Синхронный IPC: кольцо на 64 слота, блокирующий recv, пробуждение отправителем
-- Демо producer и consumer, дымовой тест в CI ждёт строку `demo complete` из COM1
-- Серверы на Blood: protocol, vfs, netd, devd, 10 тестов под `blood check` и `blood test --engine vm`
+- GDT и IDT на Hare, заглушки 32 исключений, serial на 16550
+- Handoff-структура как единственная граница Hare и Rust
+- Аллокатор фреймов по карте памяти Limine, маппинг страниц через крейт x86_64, куча 64 МиБ
+- Кооперативный планировщик, синхронный IPC: кольцо на 64 слота, блокирующий recv
+- Серверы на Blood: protocol, vfs, netd, devd
 - CI из трёх задач: ядро, бут и ISO с QEMU-тестом, Blood
 
-## 0.2 - прерывания и честная память (готово, кроме APIC)
+## 0.2 - прерывания и честная память (готово)
 
-- Обработчики IRQ через PIC: ремап контроллера, EOI, разгрузка через виртуальный провод LAPIC (LVT0), таймер PIT на 100 Гц
-- Вытесняющее планирование с квантами: переключение полного контекста из прерывания, кооперативный yield через программный вектор 0x40, единый формат фрейма для всех задач
-- Битмап-аллокатор фреймов с возвратом, резервирование страниц таблиц и данных загрузчика обходом дерева от CR3
-- Куча с освобождением: linked_list_allocator вместо bump, самотест аллок/освобождения при загрузке
-- Расширить IDT: коды ошибок у исключений 8, 10..14, 17, 21, 29, 30, TSS с IST-стеком для double fault и NMI
-- Драйвер клавиатуры PS/2 через таблицу grants, эхо ввода в serial-консоль ядра
-- APIC и IOAPIC переносятся в 0.3 вместе с Ring 3
+- IRQ через PIC: ремап, EOI, виртуальный провод LAPIC, таймер PIT на 100 Гц
+- Вытесняющее планирование с квантами, единый 22-слотовый фрейм контекста, yield через вектор 0x40
+- Битмап-аллокатор фреймов с возвратом, резервирование таблиц страниц обходом дерева от CR3
+- Куча с освобождением: linked_list_allocator, самотест при загрузке
+- Коды ошибок исключений в IDT, TSS с IST-стеком для double fault и NMI
+- Драйвер клавиатуры PS/2, эхо ввода в serial
 
-## 0.3 - пользовательский режим (готово ядро юзерленда, остальное в 0.4)
+## 0.3 - Ring 3 (готово)
 
-- Ring 3: страницы user, вход в ядро через syscall (syscall/sysret), per-CPU область под gs, канонизация GS MSR при переключении задач - готово
-- Загрузчик ELF: образы из initrd через запрос Limine module, окна по 16 МиБ, NX для не-кодовых сегментов - готово
-- Системные вызовы: open, read, write, close поверх IPC с capability-ручками, плюс yield, recv, send, exit, klog - готово
-- Первый настоящий процесс: vfsd в юзерленде, ramfs с motd и консолью, клиент hello проходит файловый рейс через IPC и печатает содержимое файла в serial - готово
-- Принуждение grants: capability-маски задач на файловые вызовы, klog и IPC - готово для syscalls; порты и MMIO остаются на 0.4
-- APIC и IOAPIC вместо PIC: GSI1 (клавиатура) и GSI2 (PIT) маршрутизируются через IOAPIC, LINT0 замаскирован, виртуальный провод выключен, EOI только через LAPIC, PIC замаскирован целиком - готово
-- WASM-песочница как экспериментальная среда для драйверов и парсеров: модуль wasm3 или wasmtime в no_std, решение принять по месту; bsqlite умеет freestanding-wasm32 со снимками, реестр в песочнице живёт как копия-снимок - не начато
+- syscall/sysret: LSTAR, STAR, SFMASK, EFER.SCE, per-CPU область под gs, канонизация GS MSR при переключении задач
+- Загрузчик ELF64 из модулей Limine: окна по 16 МиБ, NX для не-кодовых сегментов
+- Системные вызовы open, read, write, close, yield, recv, send, exit, klog с capability-масками
+- vfsd с ramfs, hello проходит файловый рейс через IPC
+- APIC и IOAPIC вместо PIC: GSI1 клавиатуры и GSI2 таймера через IOAPIC, EOI только через LAPIC, PIC замаскирован
 
-## 0.4 - сеть и устройства
+## 0.4 - журнал, песочница, сеть, персистентность (готово, кроме диска)
 
-- Разобрать редкий тихий крэш первой загрузки (#SS/#GP(0x38)/тройной фолт, регистры в паттерне 0x50) - РЕШЕНО 2026-12-26 тремя фиксками: write_volatile в build_frame (элиминация нулей оптимизатором), @packed TSS (rsp0 смещался на 4 байта), Linux-конвенция селекторов (MSR_STAR[63:48] - база: sysret грузит CS=(base+16)|3, ставили 0x28 -> каждый sysret давал CS=0x3b за лимитом GDT; теперь база 0x23, user CS=0x33, SS/DS=0x2b, GDT slot5=data/slot6=code). Плюс cli первой инструкцией LSTAR (Ring0-окно syscall атомарно для таймера) и TSS res1 u64->u32 (ist1 лежал на 0x24). Спавн klogd включён: 20/20 прогонов green
-- Реестр сервисов и таблица маршрутизации IPC: истина в bsqlite, горячий резолв в памяти через trie из pkg/ у anomalyco/blood
-- klogd: кольцо ядра и syscall чтения (S_KLOG_READ) готовы, модуль в ISO, спавн ON (20/20 green после фикс-семейства выше); журнал klogd как Blood-сервер в servers/klogd: parse_line/emit_line/collect поверх pkg/log (Ring) и батчевый сброс в bsqlite (таблица journal, seq-идемпотентность, last_seq-возобновление после рестарта), deps через blood pkg add (.Blood, пин f3fc22cb v0.0.23) + package.lock; blood check зелёный, тесты 11/11 в VM, 4 FS/FS-часовых теста refuse в VM и идут нативным blood test в CI; ; КОНВЕЙЕР ЗАПОЛНЕН 2026-12-26(2): klogd (ELF) дренирует кольцо и шлёт батчи в kjournal (новая задача, ISO-модуль 3) по IPC - wire-формат 5-словных кадров (header [WIRE_BATCH, batch_no, total, n_data] + 32-байтовые data-кадры) описан в haema.protocol (Frame/Batch/lines_of + 3 теста), обе стороны буквальны совпадают; kjournal собирает батчи и пишет JSONL {"batch","idx","raw"} в /var/log/klog.jsonl через vfsd (новый KIND_APPEND, append-буфер 16KiB); JSONL-страховка на Blood-стороне: Journal.flush_backed повторно эмитит записи через std.Log - активный слой pkg/log File пишет JSONL (тест на MemFs); Journal.ingest_wire декодирует кадры в entries; ПОПУТНЫЙ ФИКС ЯДРА: vfs_roundtrip молча выбрасывал не-REPLY сообщения mailbox (терялись кадры под потоком klogd) - per-task pending-stash; yield_handler проверял "есть ли сообщение" через try_recv().is_some() - ВЫБРАСЫВАЛ кадр при гонке block/wake - теперь кадр уходит в stash; [const { None }; 64] давал Some(мусор) в хвосте массива - pending переписан на Copy-кольцо [Message; 64] + pending_len (мусор в хвосте безопасен). SMOKE: klogd: journal mailbox found, kjournal: log file open, kjournal: N lines into /var/log/klog.jsonl; 3/3 локальных прогона без fault'ов, batch 1 len 512 lines 27. ; КОНВЕЙЕР РАСШИРЕН 2026-12-26(3): (1) ТРАНЗАКЦИИ ЗАПИСЕЙ: protocol.blood получает WIRE_TX=0x7e1a_b1e7 (Frame.tx_header/run_tx, Rec, records_of key=value) + 2 теста; hello после boot-ok шлёт TX [event=boot-ok, app=hello] по IPC в kjournal (WHOIS+retry); kjournal различает batch/TX-кадры через CUR_TAG (кадры могут чередоваться в mailbox), пишет JSONL {kind:record,tx,key,val} и klogит record tx 1: 2 records; Blood-сторона: таблица records(tx,key,val) в prepare, Journal.apply_tx (INSERT + re-emit через std.Log с полями key/val) + тест на MemFs. (2) WASM-ПЕСОЧНИЦА В ЯДРЕ: wasmi 0.31.2 (no_std, kernel heap 4->16MiB) - гость wasm/journal (Rust->wasm32-unknown-unknown, 875 байт, БЕЗ импортов) хранит строки журнала со схемой bsqlite-таблицы (seq,level,source,message) в линейной памяти; экспорты journal_scratch/feed/rows/init/last_msg; ISO-модуль 4 (limine.conf), boot mod_table 4->8 слотов, kernel wasm.rs instantiate+zero memory+journal_init (no_std wasmi не применяет data-сегменты - память мусорная - обнуляем из ядра, счётчики ставит гость); S_JFEED=11 (CAP_KLOG): kjournal кормит песочницу строками klogd|msg и app|k=v; LOGGED-флаг: печать только первого непустого feed (иначе kernel-лог сам себя кормит в кольцо - 416к feed'ов за 40с); SMOKE: wasm: sandbox ready, wasm: +25 rows total 25, hello: record tx sent, kjournal: record tx 1: 2 records; 3/3 локальных прогона без fault'ов. Blood-freestanding для wasm32: таргет есть (docs/targets.md), но exe/cdylib требует wasm-ld (в песочнице нет; на CI clang есть - отдельный шаг позже). ; ХОДКА 2026-12-26(4): (1) ПЕРСИСТЕНТНОСТЬ ПЕСОЧНИЦЫ: гость получил journal_dump/journal_load (формат seq|level|src|msg), ядро S_JSNAP=12/S_JLOAD=13/S_JLAST=14 (CAP_KLOG); kjournal: restore при старте (когда vfsd даст персистентное дерево), после первого feed - снапшот в /var/log/journal.snapshot через vfsd + readback + reload (round-trip доказан в smоке: wasm snapshot 779 bytes / wasm reloaded rows 25), после первой TX - tail-read last_msg (wasm last: app|app=hello); vfsd: новый файл в таблице + KIND_SNAP-ветка (запись/чтение из SNAP_BUF); СИСТЕМНЫЙ БАГ НАЙДЕН: kernel memset (naked rep stosb) не клал val в AL - весь bss userland был МУСОР - statics-флаги ломали поток; исправлен (mov eax, esi). (2) BLOOD-ГОСТЬ НА CI: wasm/jguest - Blood-пакет на bsqlite+MemFs: @export с per-call provide, ffi: Ffi {symbols} в package.blood, entry формата haema.jguest.main; bsqlite СКОМПИЛИРОВАЛСЯ В WASM32 (5.7MB) - нужен BLOOD_CPU=-mno-simd128 (wasmi SIMD не держит), clang/wasm-ld (локально LLVM 17 tarball, на CI apt clang lld); ПЕРСИСТЕНТНОСТЬ КРОВ-ГОСТЯ между вызовами невозможна в текущей семантике: provide {MemFs} рождает свежий MemTree на вызов, std.hot.box не принимает линейный Database (Discard), MemoryVolume linear - RoadmapItem: std.rt.cell-хранилище или без-sqlite состояние; journal_roundtrip (feed+COUNT+last одним вызовом, упаковка added<<|count|lastlen) доказывает: реальный SQLite под wasmi в wasm32 вставляет и читает строки (wasmi host-check крейт wasm/check: оба гостя green: rust 2815B - полный контракт stateful; blood 5.7MB - roundtrip); КВЁРК: САМЫЙ ПЕРВЫЙ INSERT инстанса - Trap BoundsCheck (SQLite/Blood heap first-use), инстанс жив, последующие вызовы ok - warmup-вызов в чеке; last_msg контракт унифицирован src|msg, все экспорты i64. ; ХОДКА 2026-12-26(5): (1) ПЕРСИСТЕНТНЫЙ BLOOD-ГОСТЬ: journal state (строки seq|level|src|msg) в std.hot box — Blood's std.rt.cell-backed per-instance store; handle box'а НЕ хранится внутри инстанса (Blood не даёт user-statics, std.rt недоступен юзеру, const-handle дрейфует от layout) — journal_init ВОЗВРАЩАЕТ handle хосту, каждый экспорт принимает его первым u64 аргументом (kernel ABI: (handle, ptr, len)); kernel выбирает ABI по ненулевому возврату init (Handle/Plain enum), host-scratch fallback: plain-гости юзают journal_scratch, handle-гости получают 2 страницы через memory.grow (host-scratch fallback стал основным для blood); zeroing линейной памяти УДАЛЁН из загрузчика песочницы (blood data segments); СИСТЕМНЫЙ БАГ #2: kernel memmove (naked rep movsb) не был overlap-safe — UB портил кучу (linked_list_allocator 'Freed node aliases existing hole') на трансляции крупного модуля — fix: backward copy при dest>src; HEAP_PAGES 4096→16384. (2) SQLite-путь в wasm32-госте: восстановленная из байтов база + INSERT = BoundsCheck-трэп внутри bsqlite/MemFs (чтение restored ok, вставка в свежую ok) — вынесено в баг-лист; персистентный контракт реализован поверх box-строк (guest 23052B), kjournal smoke: wasm snapshot 779 bytes / reloaded rows 25 / last: app|app=hello — QEMU 3/3. (3) host-check: единый путь для обоих ABI (rust plain + blood handle), dump/load round-trip в обоих. ДАЛЬШЕ: bsqlite restore+INSERT трэп (llvm backtrace по wasm), blood-гость с sqlite после фикса, kjournal restore-при-старте на персистентном vfsd-дереве; ХОДКА 2026-12-26(6): (1) ТРЭП bsqlite restore+INSERT: корень найден апгрейд-бисекцией — vendored bsqlite 0.0.23 (f3fc22cb) был багован, в 0.0.24 (41b020de) restore+INSERT работает (probe_db: fresh Ok(1), restored Ok(1)); lockfile обновлён (иначе CI сломался на pkg edge). SQLite ВЕРНУЛСЯ В ГОСТЯ (v5, 6.0МБ): box-байты базы + restore в MemFs каждый вызов; host-check полный green (feed/rows/last/dump/load round-trip), warm-up trap больше не нужен. (2) ПЕРСИСТЕНТНОСТЬ vfsd-дерева: QEMU nvdimm (memory-backend-file, share=on) — host-file переживает reset; kernel persist.rs: probe-and-readback скан выше 4ГиБ (limine memmap nvdimm НЕ показывает, kind=1@0xb0000000 — это PCI hole), claim по magic HMMP1001, маппинг через map_mmio/unmap_page (HHDM не покрывает reserved); syscalls S_PERSIST_READ/WRITE (15/16, CAP_VFS), vfsd CAP_VFS добавлен; vfsd save после каждой записи, load при старте. РАБОТАЕТ: сохранение дерева в файл (len 3841+), boot2 находит magic и грузит образ. НЕ ДОДЕЛАНО: restore-путь даёт «wasm restored 0» — снапшот-контент повреждён jsonl-мусором (dump возвращает «0\u0000...» вместо dump-строк; NUL-хвосты колец klogd вылечены в insert_row, но мусор остаётся — след ведёт в kernel S_JSNAP→wasm::dump копию из host-scratch или в window-механику IPC; диаг-линии оставлены: vfsd pload/snap-write, kjournal head-байты). (3) Окружение восстановлено после recycle БЕЗ root: rust+blood в $HOME, clang-18/lld-18/llvm-18/xorriso/qemu через прямые deb-простои (scripts/fetch_debs.py, setup_env.sh, env.sh). (4) Крейты-лист: кандидаты для ядра — talc (замена linked_list_allocator, уже кусался hole-corruption), x86_64 (GDT/IDT/TSS/страницы вместо ручных), goblin (вместо elf.rs), virtio-drivers+pci_types (настоящий диск вместо nvdimm-трюка), buddy_system_allocator (физфреймы), uart_16550. ДАЛЬШЕДАЛЬШЕ: персистентный blood-гость (cell-хранилище или MemoryVolume через cell-take), смок-строки snapshot/reload уже в ci greps, blood-гость в ядре (kernel wasm.rs host-scratch fallback если нет journal_scratch)
-- netd в юзерленде: ARP, IPv4, ICMP поверх драйвера сетевой карты
-- Драйвер e1000 или virtio-net, выбор по тому, что надёжнее работает в QEMU; FIB берём из `trie.IpTable`
-- Упрощённый TCP с ретрансмиссией, замер на iperf-подобном тесте
-- Диски: virtio-blk или nvme, блочный слой под VFS
-- Файловая система на диске: сначала fat32 для простоты, потом своя журналируемая
+- Крейш-семейство на первом входе в Ring 3 разобрано и закрыто 2026-12-26: write_volatile в build_frame (оптимизатор выбрасывал нули), @packed TSS (rsp0 смещался на 4 байта), Linux-конвенция селекторов MSR_STAR (каждый sysret давал CS за лимитом GDT), плюс cli первой инструкцией LSTAR и TSS res1 u64 на u32. Спавн klogd включён, 20/20 прогонов green
+- Конвейер журнала: klogd (ELF) дренирует кольцо ядра по S_KLOG_READ и шлёт батчи по IPC в kjournal, kjournal пишет JSONL в /var/log/klog.jsonl через vfsd (KIND_APPEND, буфер 16 КиБ). Blood-сторона держит тот же слой: Journal поверх pkg/log и таблица journal в bsqlite, сброс батчами, возобновление по last_seq
+- Протокол haema.protocol получил wire-кадры (WIRE_BATCH, 32-байтовые data-кадры) и транзакции записей (WIRE_TX, key=value); hello шлёт tx [event=boot-ok] после загрузки
+- WASM-песочница в ядре на wasmi 0.31.2: гость wasm/journal на Rust (875 байт, без импортов) и wasm/jguest на Blood (wasm32 через clang, BLOOD_CPU=-mno-simd128, bsqlite внутри). Два ABI: plain-гости берут journal_scratch, handle-гости получают страницы через memory.grow, kernel различает их по ненулевому возврату init. Системные вызовы S_JFEED, S_JSNAP, S_JLOAD, S_JLAST
+- Персистентность: QEMU nvdimm с host-file (memory-backend-file, share=on). Ядро сканирует memmap выше 4 ГиБ, находит регион по magic HMMP1001, маппит на 0xffff_9100_0000_0000. Вызовы S_PERSIST_READ и S_PERSIST_WRITE, vfsd сохраняет дерево после каждой записи и восстанавливает при старте. Второй бут поднимает дерево vfsd и строки гостя: CI гоняет два смока подряд
+- bsqlite: vendored 0.0.23 (f3fc22cb) падал на restore+INSERT, с 0.0.24 (41b020de) работает, lockfile запинен
+- Системные баги: kernel memset не клал val в AL (весь bss userland был мусор), memmove не был overlap-safe (UB портил кучу на трансляции крупного модуля). Оба исправлены
+- Сеть: драйвер e1000 (DMA-кольца RX 32 и TX 8, MMIO и DMA-окна на 0xffff_c000_0001_0000 и 0xffff_c000_0002_0000, IRQ через IOAPIC INTx), smoltcp 0.12 в ядре, сокеты юзерленда connect, state, send, recv, close, listen, accept (S_NET_CONNECT 17 - S_NET_ACCEPT 24, CAP_NET). netd эхо-сервер на 1234 держит два клиента, netc клиент с бюджетами тиков через S_NET_TIME. CI проверяет эхо через hostfwd с хоста
+- Масштабирование под нагрузку: LOG_CAP 64 КиБ, SNAP_CAP 128 КиБ, IO_MAX 128 КиБ, IPC 128 слотов, pending-stash 256, J_SNAP_MAX 128 КиБ, куча ядра 64 МиБ
 
-## 0.5 - многоядерность
+## 0.5 - диск и данные
+
+- virtio-blk или nvme, выбор по надёжности в QEMU; блочный слой под VFS
+- fat32 на блочном слое: vfsd получает настоящее дерево вместо ramfs
+- Персистентность переезжает с nvdimm на диск: дерево vfsd и снимок песочницы живут в файле на разделе
+- ICMP echo в netc для диагностики: ARP и IPv4 уже тянет smoltcp, недостаёт одной помощи в ядре
+- Метки времени в klog: счётчик TICKS из irq.rs попадает в записи журнала, журнал становится сортируемым
+
+## 0.6 - изоляция и надёжность
+
+- Свои таблицы страниц на процесс, переключение CR3, W^X разносится: код исполняем, данные NX. Пока ядро и процессы живут в общих таблицах, vfsd пишет в буфер клиента напрямую
+- Исключение из Ring 3 убивает задачу и снимает её ресурсы, надзорный процесс перезапускает серверы, машина не останавливается
+- Реестр сервисов: истина в bsqlite, горячий резолв в памяти через trie из pkg/ blood. S_WHOIS сейчас держит ящики vfsd и kjournal хардкодом
+- Передача прав между процессами: capability-маска расширяется вызовами grant и revoke, spawn выдаёт стартовый набор
+- Лимиты таблиц уходят: MAX_TASKS 8 и MAX_BOXES 8 заменяются на динамическое выделение из кучи
+- Структурированный IPC поверх msgpack или cbor из pkg/ blood, когда пяти u64 в сообщении перестанет хватать
+
+## 0.7 - многоядерность
 
 - Запрос MP у Limine, старт AP через trampoline-страницу
 - Локальный APIC-таймер, per-CPU структуры через gs
 - Блокировки без глобального спина: очереди на CPU, steal work
-- Отладочный замер масштабирования на 2, 4 и 8 виртуальных CPU
+- Замер масштабирования на 2, 4 и 8 виртуальных CPU
 
 ## 1.0 - то, без чего нельзя называться системой
 
-- Стабильный ABI системных вызовов с версионированием
-- Портфель драйверов, достаточный для работы на реальном железе без QEMU
+- Стабильный ABI системных вызовов с версионированием (semver из pkg/ blood)
+- Портфель драйверов для реального железа: virtio как минимум, e1000 уже есть
+- Серверы на Blood в юзерленде: короткий путь - wasm-гости песочницы, как jguest; нативный бэкенд компилятора - длинный
 - Самосборка: Haema собирает Haema из исходников, Hare-часть компилируется под Haema
 - Документация по всем syscall-ам и по формату capability
 - Инсталлятор образа на диск с загрузчиком Limine
 
-## Риски, которые видно уже сейчас
+## Риски
 
-- Компилятор Blood в пре-альфе: синтаксис меняется, серверы придётся переписывать под новые версии. Смягчение: серверы маленькие, проверка типов бесплатная, CI гоняет их при каждом пуше
-- Freestanding Hare пока не покрыт официальными гарантиями: модуль rt описан в документации, но профиль bare-metal не входит в число поддерживаемых платформ. Смягчение: слой rt изолирован, его поверхность маленькая
-- Связка Hare и Rust через архивы и линковый скрипт хрупкая к изменениям ABI крейтов. Смягчение: граница из десяти полей без типов сложнее u64
+- Компилятор Blood в пре-альфе: синтаксис меняется, серверы придётся переписывать. Смягчение: серверы маленькие, версия запинена в lockfile, CI гоняет check и тесты при каждом пуше
+- Freestanding Hare вне списка поддерживаемых платформ: слой rt изолирован, его поверхность маленькая
+- Связка Hare и Rust через архивы и линковый скрипт хрупкая к ABI: граница handoff без типов сложнее u64
+- nvdimm-персистентность работает только в QEMU: настоящий диск её заменяет в 0.5
+- wasmi не держит SIMD: Blood-гость собирается только с BLOOD_CPU=-mno-simd128, потомок компилятора может изменить это без предупреждения
 
-Готовые библиотеки на Blood берём из `pkg/` репозитория компилятора: реестр, индекс VFS и журнал на bsqlite, маршрутизация и FIB на trie, журнал на log. Полный разбор в [docs/PKGS.md](docs/PKGS.md).
+Готовые пакеты Blood для реестра, FIB, журнала и конфигов разобраны в [docs/PKGS.md](docs/PKGS.md).
