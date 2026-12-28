@@ -71,11 +71,18 @@ pub extern "C" fn _start() -> ! {
         let n = sys(SYS_NET_PING, DST_IP_GW, payload.as_ptr() as u64, payload.len() as u64);
         let t1 = sys(SYS_NET_TIME, 0, 0, 0);
         if n == payload.len() as i64 {
-            klog("netc: ping ok ");
-            let mut nb = [0u8; 20];
-            let nn = dec((t1 - t0) as u64, &mut nb);
-            klog(unsafe { core::str::from_utf8_unchecked(&nb[..nn]) });
-            klog(" ticks\n");
+            let mut ob = [0u8; 64];
+            let mut op = 0usize;
+            for ch in b"netc: ping ok " {
+                ob[op] = *ch;
+                op += 1;
+            }
+            op += dec((t1 - t0) as u64, &mut ob[op..]);
+            for ch in b" ticks\n" {
+                ob[op] = *ch;
+                op += 1;
+            }
+            sys(SYS_KLOG, ob.as_ptr() as u64, op as u64, 0);
         } else {
             klog("netc: ping failed\n");
             exit(1);
