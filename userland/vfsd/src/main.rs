@@ -10,6 +10,10 @@ const SYS_SEND: u64 = 6;
 const SYS_KLOG: u64 = 8;
 const SYS_PERSIST_READ: u64 = 15;
 const SYS_PERSIST_WRITE: u64 = 16;
+const SYS_BLK_READ: u64 = 25;
+
+const FS_LBA: u64 = 16384;
+const FAT_SECTORS_MAX: u64 = 128;
 
 const OP_OPEN: u64 = 1;
 const OP_READ: u64 = 2;
@@ -21,12 +25,14 @@ const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 const E_NOENT: u64 = 3;
 const E_BADF: u64 = 4;
 const E_RO: u64 = 5;
+const E_IO: u64 = 6;
 
 const MAX_FD: usize = 8;
 const KIND_CONSOLE: u64 = 1;
 const KIND_FILE: u64 = 2;
 const KIND_APPEND: u64 = 3;
 const KIND_SNAP: u64 = 4;
+const KIND_FAT: u64 = 5;
 const LOG_CAP: usize = 65536;
 const SNAP_CAP: usize = 131072;
 
@@ -71,6 +77,17 @@ static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_KIND: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_FILE: [usize; MAX_FD] = [0; MAX_FD];
 static mut FD_POS: [usize; MAX_FD] = [0; MAX_FD];
+static mut FD_CLUSTER: [u64; MAX_FD] = [0; MAX_FD];
+static mut FD_FSIZE: [u64; MAX_FD] = [0; MAX_FD];
+
+const FAT_BUF_CAP: usize = 512 * 128;
+static mut FAT_BUF: [u8; FAT_BUF_CAP] = [0; FAT_BUF_CAP];
+static mut FS_SEC: [u8; 512] = [0; 512];
+static mut FS_CLU: [u8; 4096] = [0; 4096];
+static mut FS_ROOT: u64 = 0;
+static mut FS_CLU_SEC: u64 = 0;
+static mut FS_DATA_LBA: u64 = 0;
+static mut FS_READY: bool = false;
 
 fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     let ret: i64;
@@ -197,6 +214,161 @@ extern "C" fn _start() -> ! {
     run()
 }
 
+fn blk_read(lba: u64, n: u64, buf: *mut u8) -> bool {
+    sys(SYS_BLK_READ, lba, buf as u64, n) == (n * 512) as i64
+}
+
+fn fat_init() {
+    unsafe {
+        if !blk_read(FS_LBA, 1, FS_SEC.as_mut_ptr()) {
+            return;
+        }
+        if FS_SEC[82] != b'F' || FS_SEC[83] != b'A' || FS_SEC[84] != b'T' {
+            return;
+        }
+        let clu_sec = FS_SEC[13] as u64;
+        let reserved = FS_SEC[14] as u64 | ((FS_SEC[15] as u64) << 8);
+        let fatsz = FS_SEC[36] as u64
+            | ((FS_SEC[37] as u64) << 8)
+            | ((FS_SEC[38] as u64) << 16)
+            | ((FS_SEC[39] as u64) << 24);
+        let root = FS_SEC[44] as u64
+            | ((FS_SEC[45] as u64) << 8)
+            | ((FS_SEC[46] as u64) << 16)
+            | ((FS_SEC[47] as u64) << 24);
+        if clu_sec == 0 || fatsz == 0 || fatsz > FAT_SECTORS_MAX || root < 2 {
+            return;
+        }
+        for i in 0..fatsz {
+            if !blk_read(FS_LBA + reserved + i, 1, FAT_BUF.as_mut_ptr().add((i * 512) as usize)) {
+                return;
+            }
+        }
+        FS_CLU_SEC = clu_sec;
+        FS_ROOT = root;
+        FS_DATA_LBA = FS_LBA + reserved + fatsz * 2;
+        FS_READY = true;
+        klog(b"vfsd: fat32 up\n");
+    }
+}
+
+fn fat_next(c: u64) -> u64 {
+    unsafe {
+        let off = (c as usize) * 4;
+        FAT_BUF[off] as u64
+            | ((FAT_BUF[off + 1] as u64) << 8)
+            | ((FAT_BUF[off + 2] as u64) << 16)
+            | ((FAT_BUF[off + 3] as u64) << 24)
+    }
+}
+
+fn fat_read_cluster(c: u64) -> bool {
+    unsafe { blk_read(FS_DATA_LBA + (c - 2) * FS_CLU_SEC, FS_CLU_SEC, FS_CLU.as_mut_ptr()) }
+}
+
+fn fat_chain_head(c: u64) -> Option<u64> {
+    if c < 2 {
+        return None;
+    }
+    Some(c)
+}
+
+fn fat_lookup(dir: u64, want: &[u8; 11]) -> Option<(u64, u64)> {
+    unsafe {
+        let mut c = dir;
+        loop {
+            if c < 2 || fat_next(c) == 0 {
+                return None;
+            }
+            if !fat_read_cluster(c) {
+                return None;
+            }
+            let mut e = 0usize;
+            while e < (FS_CLU_SEC * 512) as usize {
+                let b0 = FS_CLU[e];
+                if b0 == 0 {
+                    return None;
+                }
+                if b0 == 0xe5 || FS_CLU[e + 11] & 0x08 != 0 {
+                    e += 32;
+                    continue;
+                }
+                let mut eq = true;
+                for k in 0..11 {
+                    if FS_CLU[e + k] != want[k] {
+                        eq = false;
+                        break;
+                    }
+                }
+                if eq {
+                    let clu = FS_CLU[e + 26] as u64
+                        | ((FS_CLU[e + 27] as u64) << 8)
+                        | ((FS_CLU[e + 20] as u64) << 16)
+                        | ((FS_CLU[e + 21] as u64) << 24);
+                    let size = FS_CLU[e + 28] as u64
+                        | ((FS_CLU[e + 29] as u64) << 8)
+                        | ((FS_CLU[e + 30] as u64) << 16)
+                        | ((FS_CLU[e + 31] as u64) << 24);
+                    if clu < 2 {
+                        return None;
+                    }
+                    return Some((clu, size));
+                }
+                e += 32;
+            }
+            c = fat_next(c);
+            if c >= 0x0ffffff8 {
+                return None;
+            }
+        }
+    }
+}
+
+fn fat_open(path: &[u8]) -> Option<(u64, u64)> {
+    if !unsafe { FS_READY } {
+        return None;
+    }
+    let mut cur = unsafe { FS_ROOT };
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut components: [&[u8]; 8] = [b""; 8];
+    let mut ncomp = 0usize;
+    while i <= path.len() {
+        if i == path.len() || path[i] == b'/' {
+            if i > start {
+                if ncomp >= 8 {
+                    return None;
+                }
+                components[ncomp] = &path[start..i];
+                ncomp += 1;
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    for ci in 0..ncomp {
+        let comp = components[ci];
+        let mut nm = [0u8; 11];
+        nm[0..11].fill(b' ');
+        let base_end = comp.len().min(8);
+        for k in 0..base_end {
+            let ch = comp[k];
+            nm[k] = if ch >= b'a' && ch <= b'z' { ch - 32 } else { ch };
+        }
+        let last = ci + 1 == ncomp;
+        match fat_lookup(cur, &nm) {
+            None => return None,
+            Some((clu, size)) => {
+                if last {
+                    return Some((clu, size));
+                }
+                cur = clu;
+            }
+        }
+    }
+    None
+}
+
 fn alloc_fd() -> i64 {
     unsafe {
         for i in 0..MAX_FD {
@@ -217,6 +389,8 @@ fn free_fd(fd: i64) {
             FD_KIND[i] = 0;
             FD_FILE[i] = 0;
             FD_POS[i] = 0;
+            FD_CLUSTER[i] = 0;
+            FD_FSIZE[i] = 0;
         }
     }
 }
@@ -242,6 +416,28 @@ fn path_at(ptr: u64, len: u64) -> Option<usize> {
 }
 
 fn handle_open(m: &[u64; 5]) -> (u64, u64) {
+    let mut pbuf = [0u8; 256];
+    let plen = (m[2] as usize).min(255);
+    unsafe {
+        for k in 0..plen {
+            pbuf[k] = core::ptr::read((m[1] + k as u64) as *const u8);
+        }
+    }
+    let path = &pbuf[..plen];
+    if let Some((clu, size)) = fat_open(path) {
+        let fd = alloc_fd();
+        if fd < 0 {
+            return (0, E_BADF);
+        }
+        let i = fd as usize;
+        unsafe {
+            FD_KIND[i] = KIND_FAT;
+            FD_CLUSTER[i] = clu;
+            FD_FSIZE[i] = size;
+            FD_POS[i] = 0;
+        }
+        return (fd as u64, 0);
+    }
     match path_at(m[1], m[2]) {
         None => (0, E_NOENT),
         Some(idx) => {
@@ -275,6 +471,38 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
     unsafe {
         if !FD_USED[i] {
             return (0, E_BADF);
+        }
+        if FD_KIND[i] == KIND_FAT {
+            let pos = FD_POS[i] as u64;
+            if pos >= FD_FSIZE[i] {
+                return (0, 0);
+            }
+            let clu_sec_bytes = FS_CLU_SEC * 512;
+            let idx = pos / clu_sec_bytes;
+            let mut c = FD_CLUSTER[i];
+            let mut step = 0u64;
+            while step < idx {
+                c = fat_next(c);
+                if c < 2 || c >= 0x0ffffff8 {
+                    return (0, E_IO);
+                }
+                step += 1;
+            }
+            if !fat_read_cluster(c) {
+                return (0, E_IO);
+            }
+            let off = (pos % clu_sec_bytes) as usize;
+            let want = (m[3] as usize).min(FD_FSIZE[i] as usize - pos as usize);
+            let mut n = 0usize;
+            while n < want {
+                let b = FS_CLU[off + n];
+                unsafe {
+                    core::ptr::write((m[2] + n as u64) as *mut u8, b);
+                }
+                n += 1;
+            }
+            FD_POS[i] += n;
+            return (n as u64, 0);
         }
         if FD_KIND[i] == KIND_CONSOLE {
             return (0, 0);
@@ -366,6 +594,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
 }
 
 fn run() -> ! {
+    fat_init();
     persist_load();
     klog(b"vfsd: ramfs up, serving /etc/motd and /dev/console\n");
     loop {

@@ -25,6 +25,7 @@ const CHUNK: usize = 32;
 
 
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
+const SYS_NET_TIME: u64 = 22;
 
 
 
@@ -155,6 +156,12 @@ fn write_line(fd: i64, no: u64, idx: u64, raw: &[u8]) {
     put(line, &mut pos, b'"');
     put(line, &mut pos, b':');
     put_dec(line, &mut pos, idx);
+    put(line, &mut pos, b',');
+    put(line, &mut pos, b'"');
+    put(line, &mut pos, b't');
+    put(line, &mut pos, b'"');
+    put(line, &mut pos, b':');
+    put_dec(line, &mut pos, sys(SYS_NET_TIME, 0, 0, 0) as u64);
     put(line, &mut pos, b',');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b'r');

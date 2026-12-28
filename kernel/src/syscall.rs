@@ -31,6 +31,7 @@ pub const S_NET_CLOSE: u64 = 21;
 pub const S_NET_TIME: u64 = 22;
 pub const S_NET_LISTEN: u64 = 23;
 pub const S_NET_ACCEPT: u64 = 24;
+pub const S_BLK_READ: u64 = 25;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -368,6 +369,27 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 neg(E_INVAL)
             } else {
                 net::usock_accept(a2 as *mut u8) as u64
+            }
+        }
+        S_BLK_READ => {
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if a3 == 0 || a3 > 64 || !mm::user_range_ok(a2, a3 * 512) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = alloc::vec![0u8; (a3 * 512) as usize];
+                let n = crate::blk::read_sectors(&mut buf, a1, a3);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    let p = a2 as *mut u8;
+                    unsafe {
+                        for i in 0..n as usize {
+                            core::ptr::write(p.add(i as usize), buf[i]);
+                        }
+                    }
+                    n as u64
+                }
             }
         }
         _ => neg(E_INVAL),
