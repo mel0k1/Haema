@@ -1,7 +1,7 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet, SocketStorage};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
-use smoltcp::socket::tcp;
+use smoltcp::socket::{icmp, tcp};
 use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, HardwareAddress, IpCidr, Ipv4Address, Ipv4Cidr};
 use spin::Mutex;
@@ -356,6 +356,118 @@ pub fn usock_recv(h: u64, buf: *mut u8, len: usize) -> i64 {
         Err(_) => -6i64,
     })
     .unwrap_or(-6i64)
+}
+
+static PING_SOCK: Mutex<Option<SocketHandle>> = Mutex::new(None);
+static PING_SEQ: AtomicU64 = AtomicU64::new(0);
+static mut PING_RX: [u8; 2048] = [0; 2048];
+static mut PING_TX: [u8; 2048] = [0; 2048];
+static mut PING_RX_META: [icmp::PacketMetadata; 4] = [icmp::PacketMetadata::EMPTY; 4];
+static mut PING_TX_META: [icmp::PacketMetadata; 4] = [icmp::PacketMetadata::EMPTY; 4];
+
+pub fn usock_ping(ip: u32, buf: *const u8, len: usize) -> i64 {
+    if NET_STATE.load(Ordering::Relaxed) == 0 || len == 0 || len > 1200 {
+        return -2i64;
+    }
+    let dst = Ipv4Address::new((ip >> 24) as u8, (ip >> 16) as u8, (ip >> 8) as u8, ip as u8);
+    let mut req = [0u8; 1300];
+    let seq = PING_SEQ.fetch_add(1, Ordering::Relaxed) as u16;
+    req[0] = 8;
+    req[1] = 0;
+    req[4] = 0x48;
+    req[5] = 0x41;
+    req[6] = (seq >> 8) as u8;
+    req[7] = seq as u8;
+    unsafe { core::ptr::copy_nonoverlapping(buf, req[8..].as_mut_ptr(), len) };
+    let total = 8 + len;
+    let mut sum: u32 = 0;
+    let mut i = 0usize;
+    while i < total {
+        let hi = req[i] as u32;
+        let lo = if i + 1 < total { req[i + 1] as u32 } else { 0 };
+        sum += (hi << 8) | lo;
+        i += 2;
+    }
+    while sum >> 16 != 0 {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    let cks = !(sum as u16);
+    req[2] = (cks >> 8) as u8;
+    req[3] = cks as u8;
+
+    let handle = {
+        let mut ps = PING_SOCK.lock();
+        match *ps {
+            Some(h) => h,
+            None => {
+                let rx_meta: &'static mut [icmp::PacketMetadata] =
+                    unsafe { core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(PING_RX_META).cast(), 4) };
+                let rx: &'static mut [u8] =
+                    unsafe { core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(PING_RX).cast(), 2048) };
+                let tx_meta: &'static mut [icmp::PacketMetadata] =
+                    unsafe { core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(PING_TX_META).cast(), 4) };
+                let tx: &'static mut [u8] =
+                    unsafe { core::slice::from_raw_parts_mut(core::ptr::addr_of_mut!(PING_TX).cast(), 2048) };
+                let sock = icmp::Socket::new(
+                    icmp::PacketBuffer::new(&mut rx_meta[..], &mut rx[..]),
+                    icmp::PacketBuffer::new(&mut tx_meta[..], &mut tx[..]),
+                );
+                let mut g = NET.lock();
+                let Some(st) = g.as_mut() else {
+                    return -6i64;
+                };
+                let h = st.sockets.add(sock);
+                *ps = Some(h);
+                h
+            }
+        }
+    };
+    {
+        let mut g = NET.lock();
+        let Some(st) = g.as_mut() else {
+            return -6i64;
+        };
+        let sock = st.sockets.get_mut::<icmp::Socket>(handle);
+        let _ = sock.bind(icmp::Endpoint::Ident(0x4841));
+        if sock.send_slice(&req[..total], dst.into()).is_err() {
+            return -6i64;
+        }
+    }
+    let start = crate::irq::TICKS.load(Ordering::Relaxed);
+    let mut rsp = [0u8; 2048];
+    let mut result = -6i64;
+    loop {
+        {
+            let mut g = NET.lock();
+            if let Some(st) = g.as_mut() {
+                let now = Instant::from_millis(crate::irq::TICKS.load(Ordering::Relaxed) as i64);
+                st.iface.poll(now, &mut st.dev, &mut st.sockets);
+                let sock = st.sockets.get_mut::<icmp::Socket>(handle);
+                if let Ok((n, _src)) = sock.recv_slice(&mut rsp[..]) {
+                    if n >= 8
+                        && rsp[0] == 0
+                        && rsp[4] == req[4]
+                        && rsp[5] == req[5]
+                        && rsp[6] == req[6]
+                        && rsp[7] == req[7]
+                    {
+                        let plen = (n - 8).min(len);
+                        unsafe {
+                            core::ptr::copy_nonoverlapping(rsp[8..].as_ptr(), buf as *mut u8, plen)
+                        };
+                        result = plen as i64;
+                    }
+                }
+            }
+        }
+        if result >= 0 {
+            break;
+        }
+        if crate::irq::TICKS.load(Ordering::Relaxed).wrapping_sub(start) > 100 {
+            break;
+        }
+    }
+    result
 }
 
 pub fn usock_close(h: u64) -> i64 {

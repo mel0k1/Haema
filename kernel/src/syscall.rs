@@ -32,6 +32,7 @@ pub const S_NET_TIME: u64 = 22;
 pub const S_NET_LISTEN: u64 = 23;
 pub const S_NET_ACCEPT: u64 = 24;
 pub const S_BLK_READ: u64 = 25;
+pub const S_NET_PING: u64 = 26;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -369,6 +370,15 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 neg(E_INVAL)
             } else {
                 net::usock_accept(a2 as *mut u8) as u64
+            }
+        }
+        S_NET_PING => {
+            if sched::current_caps() & CAP_NET == 0 {
+                neg(E_PERM)
+            } else if a3 == 0 || a3 > 1200 || !mm::user_range_ok(a2, a3) {
+                neg(E_INVAL)
+            } else {
+                net::usock_ping(a1 as u32, a2 as *const u8, a3 as usize) as u64
             }
         }
         S_BLK_READ => {

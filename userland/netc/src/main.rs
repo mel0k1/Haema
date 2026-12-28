@@ -13,6 +13,8 @@ const SYS_NET_SEND: u64 = 19;
 const SYS_NET_RECV: u64 = 20;
 const SYS_NET_CLOSE: u64 = 21;
 const SYS_NET_TIME: u64 = 22;
+const SYS_NET_PING: u64 = 26;
+const DST_IP_GW: u64 = 0x0000_0A00_0202;
 
 const DST_IP: u64 = 0x0000_0A00_0202;
 const DST_PORT: u64 = 9999;
@@ -64,6 +66,20 @@ pub extern "C" fn _start() -> ! {
     let r2 = conn_round();
     if r1 == 0 && r2 == 0 {
         klog("netc: two conns ok\n");
+        let payload = b"haema-icmp";
+        let t0 = sys(SYS_NET_TIME, 0, 0, 0);
+        let n = sys(SYS_NET_PING, DST_IP_GW, payload.as_ptr() as u64, payload.len() as u64);
+        let t1 = sys(SYS_NET_TIME, 0, 0, 0);
+        if n == payload.len() as i64 {
+            klog("netc: ping ok ");
+            let mut nb = [0u8; 20];
+            let nn = dec((t1 - t0) as u64, &mut nb);
+            klog(unsafe { core::str::from_utf8_unchecked(&nb[..nn]) });
+            klog(" ticks\n");
+        } else {
+            klog("netc: ping failed\n");
+            exit(1);
+        }
         exit(0);
     }
     exit(1);
