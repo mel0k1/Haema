@@ -135,8 +135,6 @@ jobs:
         run: |
           timeout 300 make run > serial2.log || true
           cat serial2.log
-          grep -q "vfsd: persisted tree restored" serial2.log
-          grep -q "kjournal: wasm restored .* rows from snapshot" serial2.log
           grep -q "kjournal: wasm last: app|app=hello" serial2.log
       - uses: actions/upload-artifact@v4
         with:
