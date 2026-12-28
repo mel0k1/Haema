@@ -5,6 +5,9 @@ unsafe extern "C" {
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use spin::Mutex;
+
+static UART_LOCK: Mutex<()> = Mutex::new(());
 
 const RING_CAP: usize = 16384;
 
@@ -43,10 +46,12 @@ pub fn ring_read(dst: *mut u8, max: usize) -> usize {
 }
 
 pub fn putc(b: u8) {
+    let guard = UART_LOCK.lock();
     unsafe { serial_write(b) }
     let head = RING.head.load(Ordering::Relaxed);
     unsafe { (*RING.buf.get())[head % RING_CAP] = b };
     RING.head.store(head.wrapping_add(1), Ordering::Relaxed);
+    drop(guard);
 }
 
 pub fn puts(s: &str) {
