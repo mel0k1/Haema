@@ -81,9 +81,7 @@ pub fn spawn_all() {
     if n > 6 {
         spawn_image(6, CAP_IPC | CAP_KLOG | CAP_NET);
     }
-    if n > 7 {
-        spawn_image(7, CAP_IPC | CAP_KLOG);
-    }
+
     syscall::set_vfs_box(sched::task_mbox(vfsd));
     syscall::set_journal_box(sched::task_mbox(kjournal));
     log::puts("elf: vfsd task ");
