@@ -7,9 +7,9 @@ use crate::mm;
 const VENDOR_VIRTIO: u16 = 0x1af4;
 const DEVICE_BLK: u16 = 0x1042;
 
-const COMMON_VA: u64 = 0xffff_c000_0004_0000;
-const NOTIFY_VA: u64 = 0xffff_c000_0005_0000;
-const DEVICE_VA: u64 = 0xffff_c000_0006_0000;
+const COMMON_VA: u64 = 0xffff_c000_0010_0000;
+const NOTIFY_VA: u64 = 0xffff_c000_0011_0000;
+const DEVICE_VA: u64 = 0xffff_c000_0012_0000;
 
 const DMA_VA: u64 = 0xffff_c000_0003_0000;
 const DESC_VA: u64 = DMA_VA;
@@ -311,6 +311,7 @@ pub fn init() {
     }
     let mut probe = [0u8; 512];
     if read_sectors(&mut probe, 0, 1) != 512 {
+        *DEV.lock() = None;
         log::puts("virtio: blk probe failed\n");
         return;
     }
