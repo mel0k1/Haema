@@ -131,6 +131,45 @@ fn get_u64(b: &[u8], at: usize) -> u64 {
 
 
 
+fn put_klog_dec_buf(v: u64, buf: &mut [u8]) -> usize {
+    let mut u = v;
+    let mut i = buf.len();
+    if u == 0 {
+        buf[i - 1] = b'0';
+        return 1;
+    }
+    while u > 0 {
+        i -= 1;
+        buf[i] = b'0' + (u % 10) as u8;
+        u /= 10;
+    }
+    let n = buf.len() - i;
+    buf.copy_within(i.., 0);
+    n
+}
+
+fn dec_i64(v: i64, buf: &mut [u8]) -> usize {
+    let neg = v < 0;
+    let mut u = if neg { -(v as i64) as u64 } else { v as u64 };
+    let mut i = buf.len();
+    if u == 0 {
+        buf[i - 1] = b'0';
+        return 1;
+    }
+    while u > 0 {
+        i -= 1;
+        buf[i] = b'0' + (u % 10) as u8;
+        u /= 10;
+    }
+    if neg {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    let n = buf.len() - i;
+    buf.copy_within(i.., 0);
+    n
+}
+
 fn persist_save() {
     unsafe {
         let b = &mut PERSIST_BUF;
@@ -153,6 +192,11 @@ fn persist_save() {
 
 fn persist_load() {
     let n = sys(SYS_PERSIST_READ, unsafe { PERSIST_BUF.as_mut_ptr() } as u64, PERSIST_CAP as u64, 0);
+    klog(b"vfsd: pload n=");
+    let mut nb = [0u8; 20];
+    let nn = dec_i64(n, &mut nb);
+    klog(&nb[..nn]);
+    klog(b"\n");
     if n <= 24 {
         return;
     }
@@ -179,11 +223,23 @@ fn persist_load() {
             SNAP_BUF[i] = b[snap_at + i];
         }
         SNAP_LEN = snap_len;
-        klog(b"vfsd: persisted tree restored (log ");
-        put_klog_dec(log_len as u64);
-        klog(b" bytes, snap ");
-        put_klog_dec(snap_len as u64);
-        klog(b" bytes)\n");
+        let mut msg: [u8; 96] = [0; 96];
+        let mut mp = 0usize;
+        for ch in b"vfsd: persisted tree restored (log " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += put_klog_dec_buf(log_len as u64, &mut msg[mp..]);
+        for ch in b" bytes, snap " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += put_klog_dec_buf(snap_len as u64, &mut msg[mp..]);
+        msg[mp] = b')';
+        mp += 1;
+        msg[mp] = b'\n';
+        mp += 1;
+        klog(&msg[..mp]);
     }
 }
 

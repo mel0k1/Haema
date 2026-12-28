@@ -123,9 +123,11 @@ jobs:
           grep -q "persist: disk backing" serial1.log
           grep -q "netc: two conns ok" serial1.log
           grep -q "netc: ping ok" serial1.log
-          grep -q "supervisor: task" serial1.log
+          grep -q "supervisor: task 7 died" serial1.log
           grep -q "supervisor: restart mod 7" serial1.log
+          grep -q "supervisor: mod 7 give up" serial1.log
           grep -q "crash: boot" serial1.log
+          grep -q "registry: crash" serial1.log
           grep -q "netd: listen tcp:1234" serial1.log
           grep -q "netd: client 1 from" serial1.log
           grep -q "netd: client 2 from" serial1.log

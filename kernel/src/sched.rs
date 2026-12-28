@@ -400,6 +400,23 @@ static RESPAWN_Q: spin::Mutex<[(u64, u64); 16]> = spin::Mutex::new([(0, 0); 16])
 static RESPAWN_LEN: spin::Mutex<usize> = spin::Mutex::new(0);
 static RESTART_COUNT: [core::sync::atomic::AtomicU64; 8] = [const { core::sync::atomic::AtomicU64::new(0) }; 8];
 
+pub fn put_dec_buf(v: u64, buf: &mut [u8]) -> usize {
+    let mut u = v;
+    let mut i = buf.len();
+    if u == 0 {
+        buf[i - 1] = b'0';
+        return 1;
+    }
+    while u > 0 {
+        i -= 1;
+        buf[i] = b'0' + (u % 10) as u8;
+        u /= 10;
+    }
+    let n = buf.len() - i;
+    buf.copy_within(i.., 0);
+    n
+}
+
 pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
     let queued;
     {
@@ -409,11 +426,21 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
                 Some(t) => {
-                    log::puts("supervisor: task ");
-                    log::dec64(cur);
-                    log::puts(" died on vec ");
-                    log::dec64(vector);
-                    log::putc(b'\n');
+                    let mut msg: [u8; 64] = [0; 64];
+                    let mut mp = 0usize;
+                    for ch in b"supervisor: task " {
+                        msg[mp] = *ch;
+                        mp += 1;
+                    }
+                    mp += put_dec_buf(cur, &mut msg[mp..]);
+                    for ch in b" died on vec " {
+                        msg[mp] = *ch;
+                        mp += 1;
+                    }
+                    mp += put_dec_buf(vector, &mut msg[mp..]);
+                    msg[mp] = b'\n';
+                    mp += 1;
+                    log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
                     (t.mod_idx, t.caps, t.mbox)
                 }
                 None => (NO_MOD, 0, 0),
@@ -424,15 +451,23 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         crate::ipc::destroy(t_mbox);
         s.tasks[i] = None;
         queued = (mod_idx, caps);
-        log::puts("supervisor: f1\n");
     }
     log::puts("supervisor: f2\n");
     if queued.0 != NO_MOD && (queued.0 as usize) < 8 {
         let c = RESTART_COUNT[queued.0 as usize].fetch_add(1, Ordering::Relaxed);
         if c >= 3 {
-            log::puts("supervisor: mod ");
-            log::dec64(queued.0);
-            log::puts(" give up\n");
+            let mut msg: [u8; 40] = [0; 40];
+            let mut mp = 0usize;
+            for ch in b"supervisor: mod " {
+                msg[mp] = *ch;
+                mp += 1;
+            }
+            mp += put_dec_buf(queued.0, &mut msg[mp..]);
+            for ch in b" give up\n" {
+                msg[mp] = *ch;
+                mp += 1;
+            }
+            log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
         } else {
             let mut n = RESPAWN_LEN.lock();
             if *n < 16 {
@@ -441,7 +476,6 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
             }
         }
     }
-    log::puts("supervisor: f3\n");
     let next = {
         let mut s = SCHED.lock();
         match s.pop() {
@@ -464,9 +498,6 @@ pub fn try_respawn() {
         let item = {
             let mut q = RESPAWN_LEN.lock();
             if *q == 0 {
-                if crate::irq::TICKS.load(Ordering::Relaxed) % 400 == 0 {
-                    log::puts("supervisor: respawn queue empty\n");
-                }
                 return;
             }
             *q -= 1;
@@ -476,9 +507,16 @@ pub fn try_respawn() {
         if mod_idx == NO_MOD {
             continue;
         }
-        log::puts("supervisor: restart mod ");
-        log::dec64(mod_idx);
-        log::putc(b'\n');
+        let mut msg: [u8; 40] = [0; 40];
+        let mut mp = 0usize;
+        for ch in b"supervisor: restart mod " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += put_dec_buf(mod_idx, &mut msg[mp..]);
+        msg[mp] = b'\n';
+        mp += 1;
+        log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
         crate::elf::spawn_image(mod_idx, caps);
     }
 }
