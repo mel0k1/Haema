@@ -59,6 +59,7 @@ static mut LOG_BUF: [u8; LOG_CAP] = [0; LOG_CAP];
 static mut LOG_LEN: usize = 0;
 static mut SNAP_BUF: [u8; SNAP_CAP] = [0; SNAP_CAP];
 static mut SNAP_LEN: usize = 0;
+static mut SAVE_COUNT: u64 = 0;
 
 
 const PERSIST_CAP: usize = 262144;
@@ -331,7 +332,10 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             }
             LOG_LEN = end;
             FD_POS[i] = end;
-            persist_save();
+            SAVE_COUNT += 1;
+            if SAVE_COUNT % 8 == 0 {
+                persist_save();
+            }
             return (end as u64 - LOG_LEN as u64 + m[3], 0);
         }
         if FD_KIND[i] == KIND_SNAP {
@@ -350,6 +354,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             }
             FD_POS[i] = end;
             persist_save();
+            SAVE_COUNT = 0;
             return ((end - start) as u64, 0);
         }
         if FD_KIND[i] != KIND_CONSOLE {

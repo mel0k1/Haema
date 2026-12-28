@@ -26,6 +26,27 @@ static LST_N: AtomicU64 = AtomicU64::new(0);
 static NEXT_PORT: AtomicU64 = AtomicU64::new(40960);
 static IRQ_COUNT: AtomicU64 = AtomicU64::new(0);
 static IRQ_DBG: AtomicU64 = AtomicU64::new(0);
+static NET_DMA_PA: AtomicU64 = AtomicU64::new(0);
+
+pub fn net_heal() {
+    let base = NET_DMA_PA.load(Ordering::Relaxed);
+    if base == 0 {
+        return;
+    }
+    let mut fixed = 0u64;
+    for i in 0..40u64 {
+        let va = NET_DMA_VA + i * 4096;
+        if crate::mm::translate_va(va) != base + i * 4096 {
+            crate::mm::remap_mmio(va, base + i * 4096);
+            fixed += 1;
+        }
+    }
+    if fixed > 0 {
+        log::puts("net: healed ");
+        log::dec64(fixed);
+        log::puts(" mappings\n");
+    }
+}
 
 #[repr(C, align(8))]
 struct Txd {
@@ -151,6 +172,7 @@ pub fn init() {
         log::puts("net: dma alloc failed\n");
         return;
     }
+    NET_DMA_PA.store(rx_pa[0], Ordering::Relaxed);
     let mut dev = Dev {
         mmio: NET_MMIO_VA,
         rx_desc: rx_pa[0],
@@ -279,6 +301,7 @@ fn process(st: &mut Stack) {
 
 
 pub fn usock_connect(ip: u32, port: u16) -> i64 {
+    net_heal();
     if NET_STATE.load(Ordering::Relaxed) == 0 {
         return -6i64;
     }
@@ -341,6 +364,7 @@ pub fn usock_state(h: u64) -> u64 {
 }
 
 pub fn usock_send(h: u64, buf: *const u8, len: usize) -> i64 {
+    net_heal();
     let data = unsafe { core::slice::from_raw_parts(buf, len) };
     with_user_sock(h, |s| match s.send_slice(data) {
         Ok(n) => n as i64,
@@ -350,6 +374,7 @@ pub fn usock_send(h: u64, buf: *const u8, len: usize) -> i64 {
 }
 
 pub fn usock_recv(h: u64, buf: *mut u8, len: usize) -> i64 {
+    net_heal();
     let out = unsafe { core::slice::from_raw_parts_mut(buf, len) };
     with_user_sock(h, |s| match s.recv_slice(out) {
         Ok(n) => n as i64,
@@ -359,6 +384,7 @@ pub fn usock_recv(h: u64, buf: *mut u8, len: usize) -> i64 {
 }
 
 pub fn usock_close(h: u64) -> i64 {
+    net_heal();
     let slot = (h & 0xf) as usize;
     let gtag = h >> 4;
     if slot >= 16 {
@@ -425,6 +451,7 @@ pub fn usock_listen(port: u16, backlog: usize) -> i64 {
 }
 
 pub fn usock_accept(peer_out: *mut u8) -> i64 {
+    net_heal();
     if NET_STATE.load(Ordering::Relaxed) == 0 {
         return -6i64;
     }

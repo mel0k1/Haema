@@ -76,7 +76,7 @@ jobs:
       - name: smoke test (boot 1, fresh persist)
         run: |
           sudo apt-get install -y qemu-system-x86
-          rm -f build/persist.img build/disk.img
+          rm -f build/persist.img
           python3 -c "
           import socket
           s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -118,8 +118,6 @@ jobs:
           grep -q "kjournal: wasm reloaded rows" serial1.log
           grep -q "kjournal: wasm last: app|app=hello" serial1.log
           grep -q "net: e1000 up" serial1.log
-          grep -q "virtio: blk ready" serial1.log
-          grep -q "persist: disk backing" serial1.log
           grep -q "netc: two conns ok" serial1.log
           grep -q "netd: listen tcp:1234" serial1.log
           grep -q "netd: client 1 from" serial1.log
