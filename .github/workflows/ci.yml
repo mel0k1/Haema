@@ -40,7 +40,7 @@ jobs:
           sh install.sh --root "$HOME/.blood-root"
           echo "$HOME/.blood-root/bin" >> $GITHUB_PATH
       - name: fetch jguest packages
-        run: blood pkg fetch
+        run: blood pkg update && blood pkg fetch
         working-directory: wasm/jguest
       - name: build hare toolchain
         run: |
@@ -163,7 +163,7 @@ jobs:
       - run: blood test --show-output
         working-directory: servers
       - name: fetch jguest packages
-        run: blood pkg fetch
+        run: blood pkg update && blood pkg fetch
         working-directory: wasm/jguest
       - name: build freestanding blood journal guest (wasm32)
         run: BLOOD_CPU=-mno-simd128 blood build haema.jguest.main --target wasm32 --emit cdylib -o build/journal-blood.wasm
