@@ -5,6 +5,7 @@ unsafe extern "C" {
 
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use x86_64::instructions::interrupts;
 
 const RING_CAP: usize = 16384;
 
@@ -50,14 +51,24 @@ pub fn putc(b: u8) {
 }
 
 pub fn puts_atomic(bytes: &[u8]) {
+    let enabled = interrupts::are_enabled();
+    interrupts::disable();
     for b in bytes {
         putc(*b);
+    }
+    if enabled {
+        interrupts::enable();
     }
 }
 
 pub fn puts(s: &str) {
+    let enabled = interrupts::are_enabled();
+    interrupts::disable();
     for b in s.as_bytes() {
         putc(*b);
+    }
+    if enabled {
+        interrupts::enable();
     }
 }
 
