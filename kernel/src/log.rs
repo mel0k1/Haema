@@ -45,12 +45,24 @@ pub fn ring_read(dst: *mut u8, max: usize) -> usize {
     n
 }
 
-pub fn putc(b: u8) {
-    let guard = UART_LOCK.lock();
+fn putc_unlocked(b: u8) {
     unsafe { serial_write(b) }
     let head = RING.head.load(Ordering::Relaxed);
     unsafe { (*RING.buf.get())[head % RING_CAP] = b };
     RING.head.store(head.wrapping_add(1), Ordering::Relaxed);
+}
+
+pub fn putc(b: u8) {
+    let guard = UART_LOCK.lock();
+    putc_unlocked(b);
+    drop(guard);
+}
+
+pub fn puts_atomic(bytes: &[u8]) {
+    let guard = UART_LOCK.lock();
+    for b in bytes {
+        putc_unlocked(*b);
+    }
     drop(guard);
 }
 

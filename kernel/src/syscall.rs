@@ -165,9 +165,8 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else {
                 let p = a1 as *const u8;
                 unsafe {
-                    for i in 0..a2 {
-                        log::putc(core::ptr::read(p.add(i as usize)));
-                    }
+                    let bytes = core::slice::from_raw_parts(p, a2 as usize);
+                    log::puts_atomic(bytes);
                 }
                 0
             }
