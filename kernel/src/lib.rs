@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+mod blk;
 mod cpu;
 mod elf;
 mod handoff;

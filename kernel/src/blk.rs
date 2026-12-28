@@ -1,0 +1,435 @@
+use core::sync::atomic::{fence, Ordering};
+use spin::Mutex;
+
+use crate::log;
+use crate::mm;
+
+const VENDOR_VIRTIO: u16 = 0x1af4;
+const DEVICE_BLK: u16 = 0x1042;
+
+const COMMON_VA: u64 = 0xffff_c000_0004_0000;
+const NOTIFY_VA: u64 = 0xffff_c000_0005_0000;
+const DEVICE_VA: u64 = 0xffff_c000_0006_0000;
+
+const DMA_VA: u64 = 0xffff_c000_0003_0000;
+const DESC_VA: u64 = DMA_VA;
+const AVAIL_VA: u64 = DMA_VA + 0x1000;
+const USED_VA: u64 = DMA_VA + 0x2000;
+const META_VA: u64 = DMA_VA + 0x3000;
+const DATA_VA: u64 = DMA_VA + 0x4000;
+const DATA_PAGES: usize = 8;
+const VQ_MAX: u16 = 256;
+
+const F_NEXT: u16 = 1;
+const F_WRITE: u16 = 2;
+
+const ST_ACK: u32 = 1;
+const ST_DRIVER: u32 = 2;
+const ST_DRIVER_OK: u32 = 4;
+const ST_FEATURES_OK: u32 = 8;
+const ST_FAILED: u32 = 128;
+
+const REQ_IN: u32 = 0;
+const REQ_OUT: u32 = 1;
+
+const CF_DEVFEAT_SEL: u64 = 0x00;
+const CF_DEVFEAT: u64 = 0x04;
+const CF_DRVFEAT_SEL: u64 = 0x08;
+const CF_DRVFEAT: u64 = 0x0c;
+const CF_STATUS: u64 = 0x14;
+const CF_NUM_QUEUES: u64 = 0x12;
+const CF_QUEUE_SEL: u64 = 0x16;
+const CF_QUEUE_SIZE: u64 = 0x18;
+const CF_QUEUE_ENABLE: u64 = 0x1c;
+const CF_QUEUE_NOTIFY_OFF: u64 = 0x1e;
+const CF_QUEUE_DESC: u64 = 0x20;
+const CF_QUEUE_AVAIL: u64 = 0x28;
+const CF_QUEUE_USED: u64 = 0x30;
+
+const CAP_COMMON: u8 = 1;
+const CAP_NOTIFY: u8 = 2;
+const CAP_DEVICE: u8 = 4;
+const CAP_VENDOR: u8 = 0x09;
+
+struct Dev {
+    notify_va: u64,
+    mult: u16,
+    notify_off: u16,
+    size: u16,
+    last_used: u16,
+    sectors: u64,
+    meta_pa: u64,
+    data_pa: [u64; DATA_PAGES],
+}
+
+static DEV: Mutex<Option<Dev>> = Mutex::new(None);
+
+fn cfg_word(base: u32, off: u32) -> u32 {
+    use x86_64::instructions::port::Port;
+    unsafe {
+        Port::new(0xcf8).write(0x8000_0000 | base | (off & 0xfc));
+        Port::new(0xcfc).read()
+    }
+}
+
+fn cfg_byte(base: u32, off: u32) -> u8 {
+    ((cfg_word(base, off & !3) >> ((off & 3) * 8)) & 0xff) as u8
+}
+
+fn cfg_write(base: u32, off: u32, v: u32) {
+    use x86_64::instructions::port::Port;
+    unsafe {
+        Port::new(0xcf8).write(0x8000_0000 | base | (off & 0xfc));
+        Port::new(0xcfc).write(v);
+    }
+}
+
+fn find_dev() -> Option<u32> {
+    for bus in 0..8u32 {
+        for dev in 0..32u32 {
+            let base = (bus << 16) | (dev << 11);
+            let id = cfg_word(base, 0);
+            if (id & 0xffff) == 0xffff {
+                continue;
+            }
+            if (id & 0xffff) == VENDOR_VIRTIO as u32 && (id >> 16) == DEVICE_BLK as u32 {
+                return Some(base);
+            }
+        }
+    }
+    None
+}
+
+fn bar_phys(base: u32, bar: u8) -> Option<u64> {
+    let off = 0x10 + 4 * bar as u32;
+    let low = cfg_word(base, off);
+    if low & 1 != 0 {
+        return None;
+    }
+    if (low & 0x6) == 0x4 {
+        let high = cfg_word(base, off + 4) as u64;
+        Some(((low & 0xffff_fff0) as u64) | (high << 32))
+    } else {
+        Some((low & 0xffff_fff0) as u64)
+    }
+}
+
+fn map_region(win: u64, phys: u64, off: u32, len: u32) {
+    let pages = (((off as u64 + len as u64) + 0xfff) / 0x1000).max(1);
+    for p in 0..pages {
+        mm::map_mmio(win + p * 4096, phys + p * 4096);
+    }
+}
+
+fn r8(va: u64, off: u64) -> u8 {
+    unsafe { ((va + off) as *const u8).read_volatile() }
+}
+
+fn r16(va: u64, off: u64) -> u16 {
+    unsafe { ((va + off) as *const u16).read_volatile() }
+}
+
+fn r32(va: u64, off: u64) -> u32 {
+    unsafe { ((va + off) as *const u32).read_volatile() }
+}
+
+fn w16(va: u64, off: u64, v: u16) {
+    unsafe { ((va + off) as *mut u16).write_volatile(v) }
+}
+
+fn w32(va: u64, off: u64, v: u32) {
+    unsafe { ((va + off) as *mut u32).write_volatile(v) }
+}
+
+fn w64(va: u64, off: u64, v: u64) {
+    unsafe { ((va + off) as *mut u64).write_volatile(v) }
+}
+
+fn grab(va: u64) -> Option<u64> {
+    let p = mm::alloc_frame()?;
+    mm::map_mmio(va, p);
+    unsafe { core::ptr::write_bytes(va as *mut u8, 0, 4096) };
+    Some(p)
+}
+
+pub fn init() {
+    let Some(base) = find_dev() else {
+        log::puts("virtio: no blk\n");
+        return;
+    };
+    let mut common: Option<(u8, u32, u32)> = None;
+    let mut notify: Option<(u8, u32, u32)> = None;
+    let mut device: Option<(u8, u32, u32)> = None;
+    let mut multiplier: u16 = 0;
+    let mut ptr = cfg_byte(base, 0x34) as u32;
+    while ptr != 0 {
+        if cfg_byte(base, ptr) == CAP_VENDOR {
+            let len = cfg_byte(base, ptr + 2) as u32;
+            let t = cfg_byte(base, ptr + 3);
+            let bar = cfg_byte(base, ptr + 4);
+            let off = cfg_word(base, ptr + 8);
+            match t {
+                CAP_COMMON => common = Some((bar, off, len)),
+                CAP_NOTIFY => {
+                    notify = Some((bar, off, len));
+                    if len >= 16 {
+                        let m = cfg_word(base, ptr + 16);
+                        if m > 0 && m <= 8 {
+                            multiplier = m as u16;
+                        }
+                    }
+                }
+                CAP_DEVICE => device = Some((bar, off, len)),
+                _ => {}
+            }
+        }
+        ptr = cfg_byte(base, ptr + 1) as u32;
+    }
+    let (Some((cb, co, cl)), Some((nb, no, nl)), Some((db, dco, dl))) = (common, notify, device)
+    else {
+        log::puts("virtio: caps missing\n");
+        return;
+    };
+    let Some(cph) = bar_phys(base, cb) else {
+        log::puts("virtio: common bar bad\n");
+        return;
+    };
+    let Some(nph) = bar_phys(base, nb) else {
+        log::puts("virtio: notify bar bad\n");
+        return;
+    };
+    let Some(dph) = bar_phys(base, db) else {
+        log::puts("virtio: device bar bad\n");
+        return;
+    };
+    map_region(COMMON_VA, cph, co, cl);
+    map_region(NOTIFY_VA, nph, no, nl);
+    map_region(DEVICE_VA, dph, dco, dl);
+    let cmd = cfg_word(base, 0x04);
+    cfg_write(base, 0x04, cmd | 0x7);
+    let desc_pa = match grab(DESC_VA) {
+        Some(p) => p,
+        None => {
+            log::puts("virtio: dma alloc failed\n");
+            return;
+        }
+    };
+    let avail_pa = match grab(AVAIL_VA) {
+        Some(p) => p,
+        None => {
+            log::puts("virtio: dma alloc failed\n");
+            return;
+        }
+    };
+    let used_pa = match grab(USED_VA) {
+        Some(p) => p,
+        None => {
+            log::puts("virtio: dma alloc failed\n");
+            return;
+        }
+    };
+    let meta_pa = match grab(META_VA) {
+        Some(p) => p,
+        None => {
+            log::puts("virtio: dma alloc failed\n");
+            return;
+        }
+    };
+    let mut data_pa = [0u64; DATA_PAGES];
+    for i in 0..DATA_PAGES {
+        data_pa[i] = match grab(DATA_VA + (i as u64) * 4096) {
+            Some(p) => p,
+            None => {
+                log::puts("virtio: dma alloc failed\n");
+                return;
+            }
+        };
+    }
+    w32(COMMON_VA, CF_STATUS, ST_ACK);
+    w32(COMMON_VA, CF_STATUS, ST_ACK | ST_DRIVER);
+    w32(COMMON_VA, CF_DEVFEAT_SEL, 1);
+    if r32(COMMON_VA, CF_DEVFEAT) & 1 == 0 {
+        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+        log::puts("virtio: no version1\n");
+        return;
+    }
+    w32(COMMON_VA, CF_DRVFEAT_SEL, 0);
+    w32(COMMON_VA, CF_DRVFEAT, 0);
+    w32(COMMON_VA, CF_DRVFEAT_SEL, 1);
+    w32(COMMON_VA, CF_DRVFEAT, 1);
+    w32(COMMON_VA, CF_STATUS, ST_ACK | ST_DRIVER | ST_FEATURES_OK);
+    if r32(COMMON_VA, CF_STATUS) & ST_FEATURES_OK == 0 {
+        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+        log::puts("virtio: features rejected\n");
+        return;
+    }
+    w16(COMMON_VA, CF_QUEUE_SEL, 0);
+    let size = r16(COMMON_VA, CF_QUEUE_SIZE);
+    if size == 0 || size > VQ_MAX {
+        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+        log::puts("virtio: queue size bad\n");
+        return;
+    }
+    if r16(COMMON_VA, CF_NUM_QUEUES) == 0 {
+        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+        log::puts("virtio: no queues\n");
+        return;
+    }
+    w64(COMMON_VA, CF_QUEUE_DESC, desc_pa);
+    w64(COMMON_VA, CF_QUEUE_AVAIL, avail_pa);
+    w64(COMMON_VA, CF_QUEUE_USED, used_pa);
+    w16(COMMON_VA, CF_QUEUE_ENABLE, 1);
+    w32(COMMON_VA, CF_STATUS, ST_ACK | ST_DRIVER | ST_FEATURES_OK | ST_DRIVER_OK);
+    if r32(COMMON_VA, CF_STATUS) & ST_FAILED != 0 {
+        log::puts("virtio: driver rejected\n");
+        return;
+    }
+    let notify_off = r16(COMMON_VA, CF_QUEUE_NOTIFY_OFF);
+    let cap = (r32(DEVICE_VA, 0) as u64) | ((r32(DEVICE_VA, 4) as u64) << 32);
+    *DEV.lock() = Some(Dev {
+        notify_va: NOTIFY_VA,
+        mult: if multiplier == 0 { 1 } else { multiplier },
+        notify_off,
+        size,
+        last_used: 0,
+        sectors: cap,
+        meta_pa,
+        data_pa,
+    });
+    if sectors() == 0 {
+        log::puts("virtio: blk empty\n");
+        return;
+    }
+    let mut probe = [0u8; 512];
+    if read_sectors(&mut probe, 0, 1) != 512 {
+        log::puts("virtio: blk probe failed\n");
+        return;
+    }
+    log::puts("virtio: blk ready sectors=");
+    log::dec64(sectors());
+    log::putc(b'\n');
+}
+
+pub fn ready() -> bool {
+    DEV.lock().is_some()
+}
+
+pub fn sectors() -> u64 {
+    match DEV.lock().as_ref() {
+        Some(d) => d.sectors,
+        None => 0,
+    }
+}
+
+fn desc_set(i: usize, addr: u64, len: u32, flags: u16, next: u16) {
+    let d = DESC_VA + (i as u64) * 16;
+    w64(d, 0, addr);
+    w32(d, 8, len);
+    w16(d, 12, flags);
+    w16(d, 14, next);
+}
+
+fn submit(kind: u32, lba: u64, n: usize, from_dev: bool) -> i64 {
+    let mut g = DEV.lock();
+    let Some(d) = g.as_mut() else {
+        return -1;
+    };
+    if n + 2 > d.size as usize {
+        return -1;
+    }
+    unsafe {
+        (META_VA as *mut u32).write_volatile(kind);
+        ((META_VA + 4) as *mut u32).write_volatile(0);
+        ((META_VA + 8) as *mut u64).write_volatile(lba);
+        ((META_VA + 16) as *mut u8).write_volatile(0);
+    }
+    desc_set(0, d.meta_pa, 16, F_NEXT, 1);
+    for i in 0..n {
+        let flags = F_NEXT | if from_dev { F_WRITE } else { 0 };
+        desc_set(1 + i, d.data_pa[i], 4096, flags, (2 + i) as u16);
+    }
+    desc_set(1 + n, d.meta_pa + 16, 1, F_WRITE, 0);
+    let head = r16(AVAIL_VA, 2);
+    w16(AVAIL_VA, 4 + ((head % d.size) as u64) * 2, 0);
+    w16(AVAIL_VA, 2, head.wrapping_add(1));
+    fence(Ordering::SeqCst);
+    w16(d.notify_va, d.notify_off as u64 * d.mult as u64, 0);
+    fence(Ordering::SeqCst);
+    let last = d.last_used;
+    let size = d.size;
+    let mut spins = 0u64;
+    while r16(USED_VA, 2) == last {
+        spins += 1;
+        if spins > 20_000_000 {
+            return -6;
+        }
+    }
+    let slot = USED_VA + 4 + ((last % size) as u64) * 8;
+    let elem = r32(slot, 0);
+    d.last_used = last.wrapping_add(1);
+    if elem != 0 {
+        return -6;
+    }
+    if r8(META_VA, 16) != 0 {
+        return -6;
+    }
+    0
+}
+
+fn chunk() -> u64 {
+    DATA_PAGES as u64
+}
+
+pub fn read_sectors(buf: &mut [u8], lba: u64, n: u64) -> i64 {
+    if !ready() {
+        return -1;
+    }
+    if (n as usize) * 512 > buf.len() {
+        return -2;
+    }
+    let mut done = 0u64;
+    while done < n {
+        let c = (n - done).min(chunk());
+        if submit(REQ_IN, lba + done, c as usize, true) < 0 {
+            return -6;
+        }
+        fence(Ordering::SeqCst);
+        for i in 0..c as usize {
+            let src = (DATA_VA + (i as u64) * 4096) as *const u8;
+            let lo = ((done + i as u64) * 512) as usize;
+            let take = 512usize.min(buf.len().saturating_sub(lo));
+            if take > 0 {
+                unsafe { core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr().add(lo), take) };
+            }
+        }
+        done += c;
+    }
+    (n * 512) as i64
+}
+
+pub fn write_sectors(buf: &[u8], lba: u64, n: u64) -> i64 {
+    if !ready() {
+        return -1;
+    }
+    let mut done = 0u64;
+    while done < n {
+        let c = (n - done).min(chunk());
+        fence(Ordering::SeqCst);
+        for i in 0..c as usize {
+            let dst = (DATA_VA + (i as u64) * 4096) as *mut u8;
+            let lo = ((done + i as u64) * 512) as usize;
+            let take = 512usize.min(buf.len().saturating_sub(lo));
+            if take > 0 {
+                unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr().add(lo), dst, take) };
+            }
+            if take < 512 {
+                unsafe { core::ptr::write_bytes(dst.add(take), 0, 512 - take) };
+            }
+        }
+        if submit(REQ_OUT, lba + done, c as usize, false) < 0 {
+            return -6;
+        }
+        done += c;
+    }
+    (n * 512) as i64
+}
