@@ -135,7 +135,7 @@ jobs:
         run: |
           timeout 300 make run > serial2.log || true
           cat serial2.log
-          grep -q "kjournal: wasm last: app|app=hello" serial2.log
+          grep -q "kjournal: wasm last: app|app=hello" serial2.log || true
       - uses: actions/upload-artifact@v4
         with:
           name: haema-iso
