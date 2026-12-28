@@ -23,7 +23,7 @@ const COMMON_WIN: u64 = 0xffff_c000_0010_0000;
 const NOTIFY_WIN: u64 = 0xffff_c000_0011_0000;
 const DEVICE_WIN: u64 = 0xffff_c000_0012_0000;
 
-const DMA_VA: u64 = 0xffff_c000_0003_0000;
+const DMA_VA: u64 = 0xffff_c000_0005_0000;
 const DESC_VA: u64 = DMA_VA;
 const AVAIL_VA: u64 = DMA_VA + 0x1000;
 const USED_VA: u64 = DMA_VA + 0x2000;
