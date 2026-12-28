@@ -20,6 +20,7 @@ pub const USER_WINDOW: u64 = 0x0000_0000_0100_0000;
 pub const USTACK_PAGES: u64 = 16;
 
 static NEXT_STACK: AtomicU64 = AtomicU64::new(STACK_BASE);
+static HHDM: AtomicU64 = AtomicU64::new(0);
 static NEXT_USER_WINDOW: AtomicU64 = AtomicU64::new(USER_CODE_BASE);
 static NEXT_USTACK: AtomicU64 = AtomicU64::new(USER_STACK_BASE);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
@@ -32,6 +33,7 @@ pub fn init(info: &Handoff) {
         PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
     );
     heap::init(HEAP_BASE, HEAP_PAGES * 4096);
+    HHDM.store(info.hhdm_offset(), Ordering::Relaxed);
     *VM.lock() = Some(vm);
     log::puts("vm: heap mapped\n");
 }
@@ -114,8 +116,20 @@ pub fn alloc_stack(pages: u64) -> u64 {
     base
 }
 
+pub fn hhdm() -> u64 {
+    VM.lock().as_ref().map(|_| HHDM.load(Ordering::Relaxed)).unwrap_or(0)
+}
+
 pub fn alloc_frame() -> Option<u64> {
     VM.lock().as_mut().unwrap().frames.alloc()
+}
+
+pub fn translate_va(va: u64) -> u64 {
+    VM.lock().as_mut().unwrap().translate_va(va)
+}
+
+pub fn remap_mmio(va: u64, phys: u64) {
+    VM.lock().as_mut().unwrap().remap(va, phys);
 }
 
 pub fn map_mmio(va: u64, phys: u64) {

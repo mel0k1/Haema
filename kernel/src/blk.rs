@@ -1,8 +1,20 @@
 use core::sync::atomic::{fence, Ordering};
 use spin::Mutex;
 
+use crate::handoff::Handoff;
 use crate::log;
 use crate::mm;
+
+const POOL_PAGES: usize = 16;
+
+#[repr(C, align(4096))]
+struct Pool {
+    buf: [u8; POOL_PAGES * 4096],
+}
+
+static mut POOL: Pool = Pool {
+    buf: [0; POOL_PAGES * 4096],
+};
 
 const VENDOR_VIRTIO: u16 = 0x1af4;
 const DEVICE_BLK: u16 = 0x1042;
@@ -17,6 +29,7 @@ const AVAIL_VA: u64 = DMA_VA + 0x1000;
 const USED_VA: u64 = DMA_VA + 0x2000;
 const META_VA: u64 = DMA_VA + 0x3000;
 const DATA_VA: u64 = DMA_VA + 0x4000;
+const _POOL_CHECK: () = assert!(POOL_PAGES >= 12);
 const DATA_PAGES: usize = 8;
 const VQ_MAX: u16 = 256;
 
@@ -164,14 +177,7 @@ fn w64(va: u64, off: u64, v: u64) {
     unsafe { ((va + off) as *mut u64).write_volatile(v) }
 }
 
-fn grab(va: u64) -> Option<u64> {
-    let p = mm::alloc_frame()?;
-    mm::map_mmio(va, p);
-    unsafe { core::ptr::write_bytes(va as *mut u8, 0, 4096) };
-    Some(p)
-}
-
-pub fn init() {
+pub fn init(info: &Handoff) {
     let Some(base) = find_dev() else {
         log::puts("virtio: no blk\n");
         return;
@@ -229,43 +235,24 @@ pub fn init() {
     let common_va = COMMON_WIN + co as u64;
     let device_va = DEVICE_WIN + dco as u64;
     let notify_va = NOTIFY_WIN + no as u64;
-    let desc_pa = match grab(DESC_VA) {
-        Some(p) => p,
-        None => {
-            log::puts("virtio: dma alloc failed\n");
-            return;
-        }
-    };
-    let avail_pa = match grab(AVAIL_VA) {
-        Some(p) => p,
-        None => {
-            log::puts("virtio: dma alloc failed\n");
-            return;
-        }
-    };
-    let used_pa = match grab(USED_VA) {
-        Some(p) => p,
-        None => {
-            log::puts("virtio: dma alloc failed\n");
-            return;
-        }
-    };
-    let meta_pa = match grab(META_VA) {
-        Some(p) => p,
-        None => {
-            log::puts("virtio: dma alloc failed\n");
-            return;
-        }
-    };
+    let pool_va = (&raw const POOL) as *const Pool as u64;
+    let pool_pa = info.kernel_phys() + (pool_va - info.kernel_virt());
+    for i in 0..POOL_PAGES as u64 {
+        mm::map_mmio(DMA_VA + i * 4096, pool_pa + i * 4096);
+    }
+    unsafe { core::ptr::write_bytes(DMA_VA as *mut u8, 0, POOL_PAGES * 4096) };
+    let desc_pa = pool_pa;
+    let avail_pa = pool_pa + 0x1000;
+    let used_pa = pool_pa + 0x2000;
+    let meta_pa = pool_pa + 0x3000;
     let mut data_pa = [0u64; DATA_PAGES];
     for i in 0..DATA_PAGES {
-        data_pa[i] = match grab(DATA_VA + (i as u64) * 4096) {
-            Some(p) => p,
-            None => {
-                log::puts("virtio: dma alloc failed\n");
-                return;
-            }
-        };
+        data_pa[i] = pool_pa + 0x4000 + (i as u64) * 4096;
+    }
+    w8(common_va, CF_STATUS, 0);
+    let mut waits = 0u64;
+    while r8(common_va, CF_STATUS) != 0 && waits < 1_000_000 {
+        waits += 1;
     }
     w8(common_va, CF_STATUS, ST_ACK);
     w8(common_va, CF_STATUS, ST_ACK | ST_DRIVER);
@@ -286,11 +273,15 @@ pub fn init() {
         return;
     }
     w16(common_va, CF_QUEUE_SEL, 0);
-    let size = r16(common_va, CF_QUEUE_SIZE);
-    if size == 0 || size > VQ_MAX {
+    let mut size = r16(common_va, CF_QUEUE_SIZE);
+    if size == 0 {
         w8(common_va, CF_STATUS, ST_FAILED);
         log::puts("virtio: queue size bad\n");
         return;
+    }
+    if size > VQ_MAX {
+        w16(common_va, CF_QUEUE_SIZE, VQ_MAX);
+        size = VQ_MAX;
     }
     if r16(common_va, CF_NUM_QUEUES) == 0 {
         w8(common_va, CF_STATUS, ST_FAILED);
@@ -308,6 +299,7 @@ pub fn init() {
     }
     let notify_off = r16(common_va, CF_QUEUE_NOTIFY_OFF);
     let cap = (r32(device_va, 0) as u64) | ((r32(device_va, 4) as u64) << 32);
+    POOL_PA.store(pool_pa, Ordering::Relaxed);
     *DEV.lock() = Some(Dev {
         common_va,
         device_va,
@@ -390,12 +382,36 @@ fn desc_set(i: usize, addr: u64, len: u32, flags: u16, next: u16) {
     w16(d, 14, next);
 }
 
-fn submit(kind: u32, lba: u64, n: usize, from_dev: bool) -> i64 {
+static POOL_PA: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn heal() {
+    let pool_pa = POOL_PA.load(Ordering::Relaxed);
+    if pool_pa == 0 {
+        return;
+    }
+    let mut fixed = 0u64;
+    for i in 0..POOL_PAGES as u64 {
+        let va = DMA_VA + i * 4096;
+        let want = pool_pa + i * 4096;
+        if mm::translate_va(va) != want {
+            mm::remap_mmio(va, want);
+            fixed += 1;
+        }
+    }
+    if fixed > 0 {
+        log::puts("virtio: healed ");
+        log::dec64(fixed);
+        log::puts(" mappings\n");
+    }
+}
+
+fn submit(kind: u32, lba: u64, span: usize, from_dev: bool) -> i64 {
+    heal();
     let mut g = DEV.lock();
     let Some(d) = g.as_mut() else {
         return -1;
     };
-    if n + 2 > d.size as usize {
+    if span == 0 || span > 4096 || 3 > d.size as usize {
         return -1;
     }
     unsafe {
@@ -405,11 +421,9 @@ fn submit(kind: u32, lba: u64, n: usize, from_dev: bool) -> i64 {
         ((META_VA + 16) as *mut u8).write_volatile(0);
     }
     desc_set(0, d.meta_pa, 16, F_NEXT, 1);
-    for i in 0..n {
-        let flags = F_NEXT | if from_dev { F_WRITE } else { 0 };
-        desc_set(1 + i, d.data_pa[i], 4096, flags, (2 + i) as u16);
-    }
-    desc_set(1 + n, d.meta_pa + 16, 1, F_WRITE, 0);
+    let flags = F_NEXT | if from_dev { F_WRITE } else { 0 };
+    desc_set(1, d.data_pa[0], span as u32, flags, 2);
+    desc_set(2, d.meta_pa + 16, 1, F_WRITE, 0);
     let head = r16(AVAIL_VA, 2);
     w16(AVAIL_VA, 4 + ((head % d.size) as u64) * 2, 0);
     w16(AVAIL_VA, 2, head.wrapping_add(1));
@@ -431,7 +445,8 @@ fn submit(kind: u32, lba: u64, n: usize, from_dev: bool) -> i64 {
     if elem != 0 {
         return -6;
     }
-    if r8(META_VA, 16) != 0 {
+    let st = r8(META_VA, 16);
+    if st != 0 {
         return -6;
     }
     0
@@ -451,18 +466,16 @@ pub fn read_sectors(buf: &mut [u8], lba: u64, n: u64) -> i64 {
     let mut done = 0u64;
     while done < n {
         let c = (n - done).min(chunk());
-        if submit(REQ_IN, lba + done, c as usize, true) < 0 {
+        heal();
+        if submit(REQ_IN, lba + done, (c * 512) as usize, true) < 0 {
             return -6;
         }
         fence(Ordering::SeqCst);
-        for i in 0..c as usize {
-            let src = (DATA_VA + (i as u64) * 4096) as *const u8;
-            let lo = ((done + i as u64) * 512) as usize;
-            let take = 512usize.min(buf.len().saturating_sub(lo));
-            if take > 0 {
-                unsafe { core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr().add(lo), take) };
-            }
-        }
+        let span = (c * 512) as usize;
+        let src = DATA_VA as *const u8;
+        unsafe {
+            core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr().add((done * 512) as usize), span)
+        };
         done += c;
     }
     (n * 512) as i64
@@ -475,19 +488,19 @@ pub fn write_sectors(buf: &[u8], lba: u64, n: u64) -> i64 {
     let mut done = 0u64;
     while done < n {
         let c = (n - done).min(chunk());
-        fence(Ordering::SeqCst);
-        for i in 0..c as usize {
-            let dst = (DATA_VA + (i as u64) * 4096) as *mut u8;
-            let lo = ((done + i as u64) * 512) as usize;
-            let take = 512usize.min(buf.len().saturating_sub(lo));
-            if take > 0 {
-                unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr().add(lo), dst, take) };
-            }
-            if take < 512 {
-                unsafe { core::ptr::write_bytes(dst.add(take), 0, 512 - take) };
-            }
+        heal();
+        let span = (c * 512) as usize;
+        let dst = DATA_VA as *mut u8;
+        let lo = (done * 512) as usize;
+        let take = span.min(buf.len().saturating_sub(lo));
+        if take > 0 {
+            unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr().add(lo), dst, take) };
         }
-        if submit(REQ_OUT, lba + done, c as usize, false) < 0 {
+        if take < span {
+            unsafe { core::ptr::write_bytes(dst.add(take), 0, span - take) };
+        }
+        fence(Ordering::SeqCst);
+        if submit(REQ_OUT, lba + done, span, false) < 0 {
             return -6;
         }
         done += c;

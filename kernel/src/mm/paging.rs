@@ -38,6 +38,15 @@ impl Vm {
         }
     }
 
+    pub fn remap(&mut self, va: u64, phys: u64) {
+        self.unmap_page(va);
+        self.map_frame(
+            va,
+            phys,
+            PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_CACHE,
+        );
+    }
+
     pub fn map_frame(&mut self, va: u64, phys: u64, flags: PageTableFlags) {
         let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(va));
         let frame = PhysFrame::containing_address(PhysAddr::new(phys));
@@ -52,6 +61,11 @@ impl Vm {
         unsafe { self.mapper.map_to(page, frame, flags, &mut self.frames) }
             .expect("map_frame failed")
             .flush();
+    }
+
+    pub fn translate_va(&mut self, va: u64) -> u64 {
+        let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(va));
+        unsafe { self.mapper.translate_page(page).map(|f| f.start_address().as_u64()).unwrap_or(0) }
     }
 
     pub fn unmap_page(&mut self, va: u64) {

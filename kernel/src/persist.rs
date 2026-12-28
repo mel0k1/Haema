@@ -18,7 +18,7 @@ static CAP: AtomicU64 = AtomicU64::new(0);
 static DISK: AtomicU64 = AtomicU64::new(0);
 
 pub fn init(info: &Handoff) {
-    blk::init();
+    blk::init(info);
     if blk::ready() {
         DISK.store(1, Ordering::Relaxed);
         log::puts("persist: disk backing\n");
