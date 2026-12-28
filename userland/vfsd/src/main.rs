@@ -344,10 +344,19 @@ fn fat_sync_fat() -> bool {
     unsafe {
         let reserved = FS_DATA_LBA - FS_LBA - 2 * FS_FATSZ;
         let fat_lba = FS_LBA + reserved;
-        if !blk_write(fat_lba, FS_FATSZ, FAT_BUF.as_ptr()) {
-            return false;
+        let chunk = 32u64;
+        let mut off = 0u64;
+        while off < FS_FATSZ {
+            let n = if FS_FATSZ - off < chunk { FS_FATSZ - off } else { chunk };
+            if !blk_write(fat_lba + off, n, FAT_BUF.as_ptr().add((off * 512) as usize)) {
+                return false;
+            }
+            if !blk_write(fat_lba + FS_FATSZ + off, n, FAT_BUF.as_ptr().add((off * 512) as usize)) {
+                return false;
+            }
+            off += n;
         }
-        blk_write(fat_lba + FS_FATSZ, FS_FATSZ, FAT_BUF.as_ptr())
+        true
     }
 }
 
