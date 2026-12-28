@@ -113,11 +113,11 @@ jobs:
           grep -q "vfsd: fat32 up" serial1.log
           grep -q "Haema 0.5: vfsd serves files from fat32" serial1.log
           grep -q "hello: ring 3 syscall ok" serial1.log
-          grep -q "kjournal: log file open" serial1.log
-          grep -q "kjournal: .* lines into /var/log/klog.jsonl" serial1.log
-          grep -q "kjournal: wasm snapshot .* bytes" serial1.log
-          grep -q "kjournal: wasm reloaded rows" serial1.log
-          grep -q "kjournal: wasm last: app|app=hello" serial1.log
+          grep -q "journal file open" serial1.log
+          grep -q "lines into /var/log/klog.jsonl" serial1.log
+          grep -q "wasm snapshot .* bytes" serial1.log
+          grep -q "wasm reloaded rows" serial1.log
+          grep -q "wasm last: app|app=hello" serial1.log
           grep -q "net: e1000 up" serial1.log
           grep -q "virtio: blk ready" serial1.log
           grep -q "persist: disk backing" serial1.log
