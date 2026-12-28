@@ -41,6 +41,14 @@ impl Vm {
     pub fn map_frame(&mut self, va: u64, phys: u64, flags: PageTableFlags) {
         let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(va));
         let frame = PhysFrame::containing_address(PhysAddr::new(phys));
+        let existing = unsafe { self.mapper.translate_page(page).ok() };
+        if existing == Some(frame) {
+            let _ = unsafe { self.mapper.update_flags(page, flags) };
+            return;
+        }
+        if existing.is_some() {
+            self.unmap_page(va);
+        }
         unsafe { self.mapper.map_to(page, frame, flags, &mut self.frames) }
             .expect("map_frame failed")
             .flush();

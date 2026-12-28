@@ -7,9 +7,9 @@ use crate::mm;
 const VENDOR_VIRTIO: u16 = 0x1af4;
 const DEVICE_BLK: u16 = 0x1042;
 
-const COMMON_VA: u64 = 0xffff_c000_0010_0000;
-const NOTIFY_VA: u64 = 0xffff_c000_0011_0000;
-const DEVICE_VA: u64 = 0xffff_c000_0012_0000;
+const COMMON_WIN: u64 = 0xffff_c000_0010_0000;
+const NOTIFY_WIN: u64 = 0xffff_c000_0011_0000;
+const DEVICE_WIN: u64 = 0xffff_c000_0012_0000;
 
 const DMA_VA: u64 = 0xffff_c000_0003_0000;
 const DESC_VA: u64 = DMA_VA;
@@ -23,11 +23,11 @@ const VQ_MAX: u16 = 256;
 const F_NEXT: u16 = 1;
 const F_WRITE: u16 = 2;
 
-const ST_ACK: u32 = 1;
-const ST_DRIVER: u32 = 2;
-const ST_DRIVER_OK: u32 = 4;
-const ST_FEATURES_OK: u32 = 8;
-const ST_FAILED: u32 = 128;
+const ST_ACK: u8 = 1;
+const ST_DRIVER: u8 = 2;
+const ST_DRIVER_OK: u8 = 4;
+const ST_FEATURES_OK: u8 = 8;
+const ST_FAILED: u8 = 128;
 
 const REQ_IN: u32 = 0;
 const REQ_OUT: u32 = 1;
@@ -36,8 +36,8 @@ const CF_DEVFEAT_SEL: u64 = 0x00;
 const CF_DEVFEAT: u64 = 0x04;
 const CF_DRVFEAT_SEL: u64 = 0x08;
 const CF_DRVFEAT: u64 = 0x0c;
-const CF_STATUS: u64 = 0x14;
 const CF_NUM_QUEUES: u64 = 0x12;
+const CF_STATUS: u64 = 0x14;
 const CF_QUEUE_SEL: u64 = 0x16;
 const CF_QUEUE_SIZE: u64 = 0x18;
 const CF_QUEUE_ENABLE: u64 = 0x1c;
@@ -52,6 +52,8 @@ const CAP_DEVICE: u8 = 4;
 const CAP_VENDOR: u8 = 0x09;
 
 struct Dev {
+    common_va: u64,
+    device_va: u64,
     notify_va: u64,
     mult: u16,
     notify_off: u16,
@@ -123,8 +125,8 @@ fn bar_phys(base: u32, bar: u8) -> Option<u64> {
     }
 }
 
-fn map_region(win: u64, phys: u64, off: u32, len: u32) {
-    let pages = (((off as u64 + len as u64) + 0xfff) / 0x1000).max(1);
+fn map_region(win: u64, phys: u64, end_off: u64) {
+    let pages = ((end_off + 0xfff) / 0x1000).max(1);
     for p in 0..pages {
         mm::map_mmio(win + p * 4096, phys + p * 4096);
     }
@@ -140,6 +142,14 @@ fn r16(va: u64, off: u64) -> u16 {
 
 fn r32(va: u64, off: u64) -> u32 {
     unsafe { ((va + off) as *const u32).read_volatile() }
+}
+
+fn r64(va: u64, off: u64) -> u64 {
+    unsafe { ((va + off) as *const u64).read_volatile() }
+}
+
+fn w8(va: u64, off: u64, v: u8) {
+    unsafe { ((va + off) as *mut u8).write_volatile(v) }
 }
 
 fn w16(va: u64, off: u64, v: u16) {
@@ -211,11 +221,14 @@ pub fn init() {
         log::puts("virtio: device bar bad\n");
         return;
     };
-    map_region(COMMON_VA, cph, co, cl);
-    map_region(NOTIFY_VA, nph, no, nl);
-    map_region(DEVICE_VA, dph, dco, dl);
+    map_region(COMMON_WIN, cph, co as u64 + cl as u64);
+    map_region(NOTIFY_WIN, nph, no as u64 + nl as u64);
+    map_region(DEVICE_WIN, dph, dco as u64 + dl as u64);
     let cmd = cfg_word(base, 0x04);
     cfg_write(base, 0x04, cmd | 0x7);
+    let common_va = COMMON_WIN + co as u64;
+    let device_va = DEVICE_WIN + dco as u64;
+    let notify_va = NOTIFY_WIN + no as u64;
     let desc_pa = match grab(DESC_VA) {
         Some(p) => p,
         None => {
@@ -254,49 +267,51 @@ pub fn init() {
             }
         };
     }
-    w32(COMMON_VA, CF_STATUS, ST_ACK);
-    w32(COMMON_VA, CF_STATUS, ST_ACK | ST_DRIVER);
-    w32(COMMON_VA, CF_DEVFEAT_SEL, 1);
-    if r32(COMMON_VA, CF_DEVFEAT) & 1 == 0 {
-        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+    w8(common_va, CF_STATUS, ST_ACK);
+    w8(common_va, CF_STATUS, ST_ACK | ST_DRIVER);
+    w32(common_va, CF_DEVFEAT_SEL, 1);
+    if r32(common_va, CF_DEVFEAT) & 1 == 0 {
+        w8(common_va, CF_STATUS, ST_FAILED);
         log::puts("virtio: no version1\n");
         return;
     }
-    w32(COMMON_VA, CF_DRVFEAT_SEL, 0);
-    w32(COMMON_VA, CF_DRVFEAT, 0);
-    w32(COMMON_VA, CF_DRVFEAT_SEL, 1);
-    w32(COMMON_VA, CF_DRVFEAT, 1);
-    w32(COMMON_VA, CF_STATUS, ST_ACK | ST_DRIVER | ST_FEATURES_OK);
-    if r32(COMMON_VA, CF_STATUS) & ST_FEATURES_OK == 0 {
-        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+    w32(common_va, CF_DRVFEAT_SEL, 0);
+    w32(common_va, CF_DRVFEAT, 0);
+    w32(common_va, CF_DRVFEAT_SEL, 1);
+    w32(common_va, CF_DRVFEAT, 1);
+    w8(common_va, CF_STATUS, ST_ACK | ST_DRIVER | ST_FEATURES_OK);
+    if r8(common_va, CF_STATUS) & ST_FEATURES_OK == 0 {
+        w8(common_va, CF_STATUS, ST_FAILED);
         log::puts("virtio: features rejected\n");
         return;
     }
-    w16(COMMON_VA, CF_QUEUE_SEL, 0);
-    let size = r16(COMMON_VA, CF_QUEUE_SIZE);
+    w16(common_va, CF_QUEUE_SEL, 0);
+    let size = r16(common_va, CF_QUEUE_SIZE);
     if size == 0 || size > VQ_MAX {
-        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+        w8(common_va, CF_STATUS, ST_FAILED);
         log::puts("virtio: queue size bad\n");
         return;
     }
-    if r16(COMMON_VA, CF_NUM_QUEUES) == 0 {
-        w32(COMMON_VA, CF_STATUS, ST_FAILED);
+    if r16(common_va, CF_NUM_QUEUES) == 0 {
+        w8(common_va, CF_STATUS, ST_FAILED);
         log::puts("virtio: no queues\n");
         return;
     }
-    w64(COMMON_VA, CF_QUEUE_DESC, desc_pa);
-    w64(COMMON_VA, CF_QUEUE_AVAIL, avail_pa);
-    w64(COMMON_VA, CF_QUEUE_USED, used_pa);
-    w16(COMMON_VA, CF_QUEUE_ENABLE, 1);
-    w32(COMMON_VA, CF_STATUS, ST_ACK | ST_DRIVER | ST_FEATURES_OK | ST_DRIVER_OK);
-    if r32(COMMON_VA, CF_STATUS) & ST_FAILED != 0 {
+    w64(common_va, CF_QUEUE_DESC, desc_pa);
+    w64(common_va, CF_QUEUE_AVAIL, avail_pa);
+    w64(common_va, CF_QUEUE_USED, used_pa);
+    w16(common_va, CF_QUEUE_ENABLE, 1);
+    w8(common_va, CF_STATUS, ST_ACK | ST_DRIVER | ST_FEATURES_OK | ST_DRIVER_OK);
+    if r8(common_va, CF_STATUS) & ST_FAILED != 0 {
         log::puts("virtio: driver rejected\n");
         return;
     }
-    let notify_off = r16(COMMON_VA, CF_QUEUE_NOTIFY_OFF);
-    let cap = (r32(DEVICE_VA, 0) as u64) | ((r32(DEVICE_VA, 4) as u64) << 32);
+    let notify_off = r16(common_va, CF_QUEUE_NOTIFY_OFF);
+    let cap = (r32(device_va, 0) as u64) | ((r32(device_va, 4) as u64) << 32);
     *DEV.lock() = Some(Dev {
-        notify_va: NOTIFY_VA,
+        common_va,
+        device_va,
+        notify_va,
         mult: if multiplier == 0 { 1 } else { multiplier },
         notify_off,
         size,
@@ -305,7 +320,7 @@ pub fn init() {
         meta_pa,
         data_pa,
     });
-    if sectors() == 0 {
+    if cap == 0 {
         log::puts("virtio: blk empty\n");
         return;
     }
@@ -313,10 +328,46 @@ pub fn init() {
     if read_sectors(&mut probe, 0, 1) != 512 {
         *DEV.lock() = None;
         log::puts("virtio: blk probe failed\n");
+        dump_state(size, notify_off, desc_pa, avail_pa, used_pa, meta_pa);
         return;
     }
     log::puts("virtio: blk ready sectors=");
-    log::dec64(sectors());
+    log::dec64(cap);
+    log::putc(b'\n');
+}
+
+fn dump_state(size: u16, notify_off: u16, desc_pa: u64, avail_pa: u64, used_pa: u64, meta_pa: u64) {
+    log::puts("virtio: qsize=");
+    log::dec64(size as u64);
+    log::puts(" noff=");
+    log::dec64(notify_off as u64);
+    log::puts(" desc=0x");
+    log::hex64(desc_pa);
+    log::puts(" avail=0x");
+    log::hex64(avail_pa);
+    log::puts(" used=0x");
+    log::hex64(used_pa);
+    log::puts(" meta=0x");
+    log::hex64(meta_pa);
+    log::putc(b'\n');
+    for i in 0..3usize {
+        let d = DESC_VA + (i as u64) * 16;
+        log::puts("d");
+        log::dec64(i as u64);
+        log::puts(" addr=0x");
+        log::hex64(r64(d, 0));
+        log::puts(" len=");
+        log::dec64(r32(d, 8) as u64);
+        log::puts(" fl=");
+        log::dec64(r16(d, 12) as u64);
+        log::puts(" nx=");
+        log::dec64(r16(d, 14) as u64);
+        log::putc(b'\n');
+    }
+    log::puts("avail idx=");
+    log::dec64(r16(AVAIL_VA, 2) as u64);
+    log::puts(" used idx=");
+    log::dec64(r16(USED_VA, 2) as u64);
     log::putc(b'\n');
 }
 
