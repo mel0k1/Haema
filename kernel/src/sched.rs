@@ -452,7 +452,6 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         s.tasks[i] = None;
         queued = (mod_idx, caps);
     }
-    log::puts("supervisor: f2\n");
     if queued.0 != NO_MOD && (queued.0 as usize) < 8 {
         let c = RESTART_COUNT[queued.0 as usize].fetch_add(1, Ordering::Relaxed);
         if c >= 3 {
