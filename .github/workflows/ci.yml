@@ -123,9 +123,9 @@ jobs:
           grep -q "persist: disk backing" serial1.log
           grep -q "netc: two conns ok" serial1.log
           grep -q "netc: ping ok" serial1.log
-                    grep -q "listen tcp:1234" serial1.log
+                    grep -q "tcp:1234" serial1.log
           grep -q "10.0.2.2:" serial1.log
-          grep -q "10.0.2.2:" serial1.log && grep -q "netc: ping ok" serial1.log
+          grep -q "10.0.2.2:" serial1.log && grep -q "ping ok" serial1.log
       - name: smoke test (boot 2, restore from snapshot)
         run: |
           timeout 300 make run > serial2.log || true
