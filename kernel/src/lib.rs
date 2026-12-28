@@ -15,6 +15,7 @@ mod mem;
 mod mm;
 mod net;
 mod persist;
+mod registry;
 mod sched;
 mod syscall;
 mod wasm;

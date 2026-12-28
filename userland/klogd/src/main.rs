@@ -12,7 +12,7 @@ const SYS_SEND: u64 = 6;
 const SYS_WHOIS: u64 = 10;
 
 
-const WHO_JOURNAL: u64 = 2;
+const WHO_JOURNAL: &[u8] = b"kjournal";
 
 
 const WIRE_BATCH: u64 = 0xa11ce_ba7c;
@@ -107,7 +107,7 @@ fn run() -> ! {
     let mut mbox: u64 = 0;
     loop {
         if mbox == 0 {
-            let w = sys(SYS_WHOIS, WHO_JOURNAL, 0, 0);
+            let w = sys(SYS_WHOIS, WHO_JOURNAL.as_ptr() as u64, WHO_JOURNAL.len() as u64, 0);
             if w <= 0 {
                 sys(SYS_YIELD, 0, 0, 0);
                 continue;

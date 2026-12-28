@@ -59,7 +59,8 @@ fn send_record_tx() {
     let n = ((payload.len() + 31) / 32) as u64;
     let h = [WIRE_TX, 1, payload.len() as u64, n, 0];
     let mbox = loop {
-        let w = sys(SYS_WHOIS, 2, 0, 0);
+        let nm = b"kjournal";
+        let w = sys(SYS_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
         if w > 0 {
             break w as u64;
         }

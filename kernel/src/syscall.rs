@@ -33,6 +33,7 @@ pub const S_NET_LISTEN: u64 = 23;
 pub const S_NET_ACCEPT: u64 = 24;
 pub const S_BLK_READ: u64 = 25;
 pub const S_NET_PING: u64 = 26;
+pub const S_REGISTER: u64 = 27;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -312,11 +313,37 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
         S_WHOIS => {
             if sched::current_caps() & CAP_IPC == 0 {
                 neg(E_PERM)
+            } else if a1 == 0 || a2 == 0 || a2 > 32 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
             } else {
-                match a1 {
-                    1 => VFS_MBOX.load(Ordering::Relaxed),
-                    2 => JOURNAL_MBOX.load(Ordering::Relaxed),
-                    _ => neg(E_INVAL),
+                let mut name = [0u8; 32];
+                unsafe {
+                    for i in 0..a2 as usize {
+                        name[i] = core::ptr::read((a1 + i as u64) as *const u8);
+                    }
+                }
+                match crate::registry::lookup(&name[..a2 as usize]) {
+                    Some((mbox, _caps)) => mbox,
+                    None => neg(3),
+                }
+            }
+        }
+        S_REGISTER => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if a1 == 0 || a2 == 0 || a2 > 32 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut name = [0u8; 32];
+                unsafe {
+                    for i in 0..a2 as usize {
+                        name[i] = core::ptr::read((a1 + i as u64) as *const u8);
+                    }
+                }
+                if crate::registry::register(&name[..a2 as usize], sched::current_mbox(), sched::current_caps()) {
+                    0
+                } else {
+                    neg(E_INVAL)
                 }
             }
         }

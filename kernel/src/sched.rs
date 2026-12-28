@@ -187,6 +187,15 @@ pub fn dispatch() -> ! {
     unsafe { enter_first(next) }
 }
 
+pub fn task_caps(id: u64) -> u64 {
+    let i = (id - 1) as usize;
+    let mut s = SCHED.lock();
+    match s.tasks[i].as_ref() {
+        Some(t) => t.caps,
+        None => 0,
+    }
+}
+
 pub fn task_mbox(id: u64) -> u64 {
     let s = SCHED.lock();
     let i = (id - 1) as usize;

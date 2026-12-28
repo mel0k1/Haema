@@ -8,7 +8,7 @@ pub struct Message {
 }
 
 const CAP: usize = 128;
-const MAX_BOXES: usize = 8;
+pub const MAX_BOXES: usize = 8;
 
 pub struct Mailbox {
     ring: [Option<Message>; CAP],

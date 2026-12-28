@@ -81,6 +81,22 @@ pub fn spawn_all() {
     if n > 6 {
         spawn_image(6, CAP_IPC | CAP_KLOG | CAP_NET);
     }
+    const NAMES: [&[u8]; 7] = [b"vfsd", b"hello", b"klogd", b"kjournal", b"journal", b"netc", b"netd"];
+    for (i, nm) in NAMES.iter().enumerate() {
+        if i >= n as usize {
+            break;
+        }
+        let task = match i {
+            0 => vfsd,
+            1 => hello,
+            2 => klogd,
+            3 => kjournal,
+            _ => 0,
+        };
+        if task > 0 {
+            crate::registry::register(nm, sched::task_mbox(task), sched::task_caps(task));
+        }
+    }
     syscall::set_vfs_box(sched::task_mbox(vfsd));
     syscall::set_journal_box(sched::task_mbox(kjournal));
     log::puts("elf: vfsd task ");
