@@ -62,8 +62,7 @@ pub fn init(info: &Handoff) {
 }
 
 fn module(i: u64) -> ModuleInfo {
-    let table = MOD_TABLE.load(Ordering::Relaxed);
-    unsafe { core::ptr::read((table + i * 16) as *const ModuleInfo) }
+    crate::handoff::module_snap(i as usize)
 }
 
 pub fn spawn_all() {

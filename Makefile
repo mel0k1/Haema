@@ -66,6 +66,7 @@ iso: boot userland wasm
 
 persist:
 	@[ -f $(BUILD)/persist.img ] || dd if=/dev/zero of=$(BUILD)/persist.img bs=1M count=8
+	@[ -f $(BUILD)/disk.img ] || dd if=/dev/zero of=$(BUILD)/disk.img bs=1M count=16
 
 run: iso persist
 	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -cdrom $(ISO) -display none -serial stdio -nic user,model=e1000,hostfwd=tcp:127.0.0.1:1234-:1234

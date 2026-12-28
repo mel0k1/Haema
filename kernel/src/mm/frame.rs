@@ -29,6 +29,16 @@ fn mark_used(frame: u64) {
     BITS[(idx / 64) as usize].fetch_or(1u64 << (idx % 64), Ordering::Relaxed);
 }
 
+pub fn reserve_range(base: u64, len: u64) {
+    let start = base & !(FRAME - 1);
+    let end = (base + len + FRAME - 1) & !(FRAME - 1);
+    let mut f = start;
+    while f < end {
+        mark_used(f);
+        f += FRAME;
+    }
+}
+
 fn mark_free(frame: u64) {
     let idx = frame / FRAME;
     if idx >= (WORDS * 64) as u64 {

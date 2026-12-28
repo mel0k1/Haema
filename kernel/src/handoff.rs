@@ -32,6 +32,45 @@ pub struct ModuleInfo {
 
 pub const MEMMAP_USABLE: u64 = 0;
 
+const MEMMAP_CAP: usize = 64;
+const MODULES_CAP: usize = 16;
+
+static mut MEMMAP_SNAP: [MemmapEntry; MEMMAP_CAP] =
+    [MemmapEntry { base: 0, length: 0, kind: 0 }; MEMMAP_CAP];
+static mut MODULES_SNAP: [ModuleInfo; MODULES_CAP] = [ModuleInfo { addr: 0, size: 0 }; MODULES_CAP];
+static MEMMAP_SNAP_LEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static MODULES_SNAP_LEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn snapshot(h: &Handoff) {
+    unsafe {
+        let mm_len = (h.memmap_len as usize).min(MEMMAP_CAP);
+        for i in 0..mm_len {
+            MEMMAP_SNAP[i] = core::ptr::read(core::ptr::read(
+                (h.memmap_ptr as *const *const MemmapEntry).add(i),
+            ));
+        }
+        MEMMAP_SNAP_LEN.store(mm_len as u64, core::sync::atomic::Ordering::Relaxed);
+        let md_len = (h.modules_len as usize).min(MODULES_CAP);
+        for i in 0..md_len {
+            MODULES_SNAP[i] =
+                core::ptr::read((h.modules_ptr as *const ModuleInfo).add(i));
+        }
+        MODULES_SNAP_LEN.store(md_len as u64, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn memmap_snap_len() -> u64 {
+    MEMMAP_SNAP_LEN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn modules_snap_len() -> u64 {
+    MODULES_SNAP_LEN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn module_snap(i: usize) -> ModuleInfo {
+    unsafe { core::ptr::read(core::ptr::addr_of!(MODULES_SNAP[i])) }
+}
+
 impl Handoff {
     pub unsafe fn read(h: *const Handoff) -> Handoff {
         unsafe { core::ptr::read(h) }
@@ -78,16 +117,10 @@ impl Handoff {
     }
 
     pub fn module(&self, i: usize) -> ModuleInfo {
-        unsafe {
-            let p = self.modules_ptr as *const ModuleInfo;
-            core::ptr::read(p.add(i))
-        }
+        unsafe { core::ptr::read(core::ptr::addr_of!(MODULES_SNAP[i])) }
     }
 
     pub fn entry(&self, i: usize) -> MemmapEntry {
-        unsafe {
-            let p = self.memmap_ptr as *const *const MemmapEntry;
-            core::ptr::read(core::ptr::read(p.add(i)))
-        }
+        unsafe { core::ptr::read(core::ptr::addr_of!(MEMMAP_SNAP[i])) }
     }
 }
