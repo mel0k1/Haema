@@ -71,7 +71,7 @@ persist:
 	@dd if=$(BUILD)/fs.img of=$(BUILD)/disk.img bs=512 seek=16384 conv=notrunc
 
 run: iso persist
-	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -drive if=none,id=hd0,format=raw,file=$(BUILD)/disk.img -device virtio-blk-pci,drive=hd0,bus=pcie.0,addr=0x10,disable-legacy=on -cdrom $(ISO) -display none -serial stdio -nic user,model=e1000,hostfwd=tcp:127.0.0.1:1234-:1234
+	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -drive if=none,id=hd0,format=raw,cache=writethrough,file=$(BUILD)/disk.img -device virtio-blk-pci,drive=hd0,bus=pcie.0,addr=0x10,disable-legacy=on -cdrom $(ISO) -display none -serial stdio -nic user,model=e1000,hostfwd=tcp:127.0.0.1:1234-:1234
 
 clean:
 	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target userland/netc/target userland/netd/target userland/klogd/target wasm/journal/target
