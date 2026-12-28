@@ -458,9 +458,21 @@ fn log_last_row() {
     let snap = unsafe { &mut SNAP };
     let n = sys(SYS_JLAST, snap.as_ptr() as u64, 256, 0);
     if n > 0 {
-        klog(b"kjournal: wasm last: ");
-        klog(&snap[..n as usize]);
-        klog(b"\n");
+        let total = 21 + n as usize;
+        let mut out = [0u8; 2048];
+        let mut wp = 0usize;
+        for ch in b"kjournal: wasm last: " {
+            out[wp] = *ch;
+            wp += 1;
+        }
+        for k in 0..n as usize {
+            out[wp] = snap[k];
+            wp += 1;
+        }
+        out[wp] = b'\n';
+        wp += 1;
+        klog(&out[..wp]);
+        let _ = total;
     }
 }
 
