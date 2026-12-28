@@ -97,9 +97,9 @@ fn find_dev() -> Option<u32> {
                     return Some(base);
                 }
                 log::puts("virtio: dev bus=");
-                log::dec64(bus);
+                log::dec64(bus as u64);
                 log::puts(" dev=");
-                log::dec64(dev);
+                log::dec64(dev as u64);
                 log::puts(" id=");
                 log::hex64((id >> 16) as u64);
                 log::putc(b'\n');
