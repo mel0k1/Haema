@@ -92,8 +92,17 @@ fn find_dev() -> Option<u32> {
             if (id & 0xffff) == 0xffff {
                 continue;
             }
-            if (id & 0xffff) == VENDOR_VIRTIO as u32 && (id >> 16) == DEVICE_BLK as u32 {
-                return Some(base);
+            if (id & 0xffff) == VENDOR_VIRTIO as u32 {
+                if (id >> 16) == DEVICE_BLK as u32 {
+                    return Some(base);
+                }
+                log::puts("virtio: dev bus=");
+                log::dec64(bus);
+                log::puts(" dev=");
+                log::dec64(dev);
+                log::puts(" id=");
+                log::hex64((id >> 16) as u64);
+                log::putc(b'\n');
             }
         }
     }
