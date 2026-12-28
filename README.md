@@ -9,7 +9,7 @@
 - Загрузка Limine 12.12.0, бут-слой на Hare: GDT с TSS и IST, IDT с кодами ошибок, serial на 16550, APIC и IOAPIC вместо PIC, таймер PIT на 100 Гц
 - Ядро на Rust, no_std: битмап-аллокатор фреймов, куча 64 МиБ, вытесняющий планировщик с квантами и полным фреймом контекста, IPC-ящики, клавиатура PS/2
 - Ring 3 через syscall/sysret, capability-маски задач, загрузчик ELF64 из модулей Limine, 25 системных вызовов: файловые, IPC, klog, журнал, персистентность, сокеты
-- Шесть программ юзерленда: vfsd (fat32 read-only + ramfs, дерево на virtio-диске), hello, klogd, kjournal, netd (эхо-сервер TCP), netc (клиент и ICMP-пинг)
+- Шесть программ юзерленда: vfsd (fat32 read/write + ramfs, дерево на virtio-диске), hello, klogd, kjournal, netd (эхо-сервер TCP), netc (клиент и ICMP-пинг)
 - Сеть: драйвер e1000, smoltcp 0.12 в ядре, TCP listen/accept/connect, ICMP-пинг шлюза, IRQ-приём через IOAPIC
 - WASM-песочница в ядре на wasmi: гость журнала на Rust и Blood-гость wasm32, два ABI (plain и handle)
 - Персистентность на virtio-диске: второй бут восстанавливает дерево vfsd и снимок песочницы; таблицы страниц с первого дня загрузки свои (снапшот Limine-данных в ядре)

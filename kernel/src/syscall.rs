@@ -34,6 +34,7 @@ pub const S_NET_ACCEPT: u64 = 24;
 pub const S_BLK_READ: u64 = 25;
 pub const S_NET_PING: u64 = 26;
 pub const S_REGISTER: u64 = 27;
+pub const S_BLK_WRITE: u64 = 28;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -325,6 +326,27 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 match crate::registry::lookup(&name[..a2 as usize]) {
                     Some((mbox, _caps)) => mbox,
                     None => neg(3),
+                }
+            }
+        }
+        S_BLK_WRITE => {
+            if sched::current_caps() & CAP_VFS == 0 {
+                neg(E_PERM)
+            } else if a3 == 0 || a3 > 64 || !mm::user_range_ok(a2, a3 * 512) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = alloc::vec![0u8; (a3 * 512) as usize];
+                let p = a2 as *const u8;
+                unsafe {
+                    for i in 0..(a3 * 512) as usize {
+                        buf[i] = core::ptr::read(p.add(i));
+                    }
+                }
+                let n = crate::blk::write_sectors(&buf, a1, a3);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    n as u64
                 }
             }
         }
