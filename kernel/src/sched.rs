@@ -457,12 +457,14 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         if c >= 3 {
             let mut msg: [u8; 40] = [0; 40];
             let mut mp = 0usize;
-            for ch in b"supervisor: mod " {
+            for ch in b"crash task gave up (mod " {
                 msg[mp] = *ch;
                 mp += 1;
             }
             mp += put_dec_buf(queued.0, &mut msg[mp..]);
-            for ch in b" give up\n" {
+            msg[mp] = b')';
+            mp += 1;
+            for ch in b"\n" {
                 msg[mp] = *ch;
                 mp += 1;
             }
