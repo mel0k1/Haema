@@ -67,9 +67,11 @@ pub fn puts_atomic(bytes: &[u8]) {
 }
 
 pub fn puts(s: &str) {
+    let guard = UART_LOCK.lock();
     for b in s.as_bytes() {
-        putc(*b);
+        putc_unlocked(*b);
     }
+    drop(guard);
 }
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
