@@ -81,6 +81,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
         return sched::kill_current(frame);
     }
     if num == S_YIELD {
+        sched::try_respawn();
         unsafe { *frame.add(15) = 0 };
         return sched::yield_handler(frame);
     }
