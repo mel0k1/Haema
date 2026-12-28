@@ -83,6 +83,7 @@ static mut FD_CLUSTER: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_FSIZE: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_DIRLBA: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_DIROFF: [usize; MAX_FD] = [0; MAX_FD];
+static mut FD_TRUNC: [bool; MAX_FD] = [false; MAX_FD];
 
 const FAT_BUF_CAP: usize = 512 * 128;
 static mut FAT_BUF: [u8; FAT_BUF_CAP] = [0; FAT_BUF_CAP];
@@ -680,6 +681,7 @@ fn free_fd(fd: i64) {
             FD_FSIZE[i] = 0;
             FD_DIRLBA[i] = 0;
             FD_DIROFF[i] = 0;
+            FD_TRUNC[i] = false;
         }
     }
 }
@@ -741,6 +743,7 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
                         FD_DIRLBA[i] = dlba;
                         FD_DIROFF[i] = doff;
                         FD_POS[i] = 0;
+                        FD_TRUNC[i] = path == b"/var/log/journal.snapshot" && size > 0;
                         return (fd as u64, 0);
                     }
                 }
@@ -831,6 +834,11 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
             return (0, 0);
         }
         if FD_KIND[i] == KIND_FATW {
+            if FD_TRUNC[i] && FD_FSIZE[i] > 0 {
+                fat_truncate(FD_CLUSTER[i], FD_DIRLBA[i], FD_DIROFF[i]);
+                FD_FSIZE[i] = 0;
+            }
+            FD_TRUNC[i] = false;
             let want = m[3] as usize;
             let mut written = 0usize;
             while written < want {
@@ -917,6 +925,11 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             return (0, E_BADF);
         }
         if FD_KIND[i] == KIND_FATW {
+            if FD_TRUNC[i] && FD_FSIZE[i] > 0 {
+                fat_truncate(FD_CLUSTER[i], FD_DIRLBA[i], FD_DIROFF[i]);
+                FD_FSIZE[i] = 0;
+            }
+            FD_TRUNC[i] = false;
             let want = m[3] as usize;
             let mut written = 0usize;
             while written < want {

@@ -435,7 +435,9 @@ fn snapshot_roundtrip(verbose: bool) {
     let n2 = read_file(SNAP_PATH, back);
     if n2 <= 0 {
         if verbose {
-            klog(b"kjournal: wasm snapshot readback failed\n");
+            klog(b"kjournal: wasm snapshot readback failed n2=");
+            put_klog_dec(if n2 < 0 { (-n2) as u64 } else { 0 });
+            klog(b"\n");
         }
         return;
     }
