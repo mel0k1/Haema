@@ -28,9 +28,7 @@ pub struct Task {
     pub mbox: u64,
     pub caps: u64,
     pub sysc: bool,
-    
-    
-    
+    pub mod_idx: u64,
     pub pending: [crate::ipc::Message; PENDING_CAP],
     pub pending_len: usize,
 }
@@ -39,6 +37,7 @@ const READY: u8 = 0;
 const RUNNING: u8 = 1;
 const BLOCKED: u8 = 2;
 const DEAD: u8 = 3;
+const NO_MOD: u64 = u64::MAX;
 
 pub struct Scheduler {
     tasks: [Option<Task>; MAX_TASKS],
@@ -93,16 +92,24 @@ impl Scheduler {
 
 static SCHED: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler::new());
 
-fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64) -> u64 {
+fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64, mod_idx: u64) -> u64 {
     let mut s = SCHED.lock();
-    let id = s.next_id;
-    s.next_id += 1;
+    let mut i = None;
+    for k in 0..MAX_TASKS {
+        if s.tasks[k].is_none() {
+            i = Some(k);
+            break;
+        }
+    }
+    let Some(i) = i else {
+        return 0;
+    };
+    let id = (i + 1) as u64;
     let stack = mm::alloc_stack(STACK_PAGES);
     let top = stack + STACK_PAGES * 4096;
     let base = top - (FRAME_SLOTS as u64 * 8);
     unsafe { build_frame(base, entry, ss, rsp, cs, rflags) };
     let mbox = ipc::create();
-    let i = (id - 1) as usize;
     s.tasks[i] = Some(Task {
         state: READY,
         ctx: base,
@@ -110,6 +117,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64)
         mbox,
         caps,
         sysc: false,
+        mod_idx: mod_idx,
         pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
         pending_len: 0,
     });
@@ -117,8 +125,8 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64)
     id
 }
 
-pub fn spawn_user(entry: u64, ustack: u64, caps: u64) -> u64 {
-    register_task(caps, entry, USER_SS, ustack, USER_CS, USER_RFLAGS)
+pub fn spawn_user(entry: u64, ustack: u64, caps: u64, mod_idx: u64) -> u64 {
+    register_task(caps, entry, USER_SS, ustack, USER_CS, USER_RFLAGS, mod_idx)
 }
 
 unsafe fn build_frame(base: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64) {
@@ -372,6 +380,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         }
         let i = (cur - 1) as usize;
         s.wait_mbox[i] = 0;
+        s.tasks[i] = None;
         match s.pop() {
             Some(nid) => {
                 QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
@@ -385,6 +394,93 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         }
     };
     next
+}
+
+static RESPAWN_Q: spin::Mutex<[(u64, u64); 16]> = spin::Mutex::new([(0, 0); 16]);
+static RESPAWN_LEN: spin::Mutex<usize> = spin::Mutex::new(0);
+static RESTART_COUNT: [core::sync::atomic::AtomicU64; 8] = [const { core::sync::atomic::AtomicU64::new(0) }; 8];
+
+pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
+    let queued;
+    {
+        let mut s = SCHED.lock();
+        let cur = s.current;
+        let (mod_idx, caps, t_mbox) = {
+            let i = (cur - 1) as usize;
+            match s.tasks[i].as_ref() {
+                Some(t) => {
+                    log::puts("supervisor: task ");
+                    log::dec64(cur);
+                    log::puts(" died on vec ");
+                    log::dec64(vector);
+                    log::putc(b'\n');
+                    (t.mod_idx, t.caps, t.mbox)
+                }
+                None => (NO_MOD, 0, 0),
+            }
+        };
+        let i = (cur - 1) as usize;
+        s.wait_mbox[i] = 0;
+        crate::ipc::destroy(t_mbox);
+        s.tasks[i] = None;
+        queued = (mod_idx, caps);
+        log::puts("supervisor: f1\n");
+    }
+    log::puts("supervisor: f2\n");
+    if queued.0 != NO_MOD && (queued.0 as usize) < 8 {
+        let c = RESTART_COUNT[queued.0 as usize].fetch_add(1, Ordering::Relaxed);
+        if c >= 3 {
+            log::puts("supervisor: mod ");
+            log::dec64(queued.0);
+            log::puts(" give up\n");
+        } else {
+            let mut n = RESPAWN_LEN.lock();
+            if *n < 16 {
+                RESPAWN_Q.lock()[*n] = queued;
+                *n += 1;
+            }
+        }
+    }
+    log::puts("supervisor: f3\n");
+    let next = {
+        let mut s = SCHED.lock();
+        match s.pop() {
+            Some(nid) => {
+                QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+                switch_to(&mut s, nid)
+            }
+            None => {
+                drop(s);
+                log::puts("supervisor: no tasks, halting\n");
+                halt();
+            }
+        }
+    };
+    unsafe { enter_first(next & !1) }
+}
+
+pub fn try_respawn() {
+    loop {
+        let item = {
+            let mut q = RESPAWN_LEN.lock();
+            if *q == 0 {
+                if crate::irq::TICKS.load(Ordering::Relaxed) % 400 == 0 {
+                    log::puts("supervisor: respawn queue empty\n");
+                }
+                return;
+            }
+            *q -= 1;
+            RESPAWN_Q.lock()[*q]
+        };
+        let (mod_idx, caps) = item;
+        if mod_idx == NO_MOD {
+            continue;
+        }
+        log::puts("supervisor: restart mod ");
+        log::dec64(mod_idx);
+        log::putc(b'\n');
+        crate::elf::spawn_image(mod_idx, caps);
+    }
 }
 
 pub fn tick(frame: *mut u64) -> u64 {

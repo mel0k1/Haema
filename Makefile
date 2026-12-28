@@ -33,6 +33,7 @@ userland:
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-kjournal.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/kjournal/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-netc.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/netc/Cargo.toml
 	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-netd.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/netd/Cargo.toml
+	@RUSTFLAGS="-C link-arg=-T$(CURDIR)/userland/link-crash.ld -C relocation-model=static" $(CARGO) build --release --target $(TARGET) --manifest-path userland/crash/Cargo.toml
 
 wasm:
 	@$(CARGO) build --release --target wasm32-unknown-unknown --manifest-path wasm/journal/Cargo.toml
@@ -56,6 +57,7 @@ iso: boot userland wasm
 	@cp userland/kjournal/target/$(TARGET)/release/kjournal $(BUILD)/iso-root/boot/kjournal
 	@cp userland/netc/target/$(TARGET)/release/netc $(BUILD)/iso-root/boot/netc
 	@cp userland/netd/target/$(TARGET)/release/netd $(BUILD)/iso-root/boot/netd
+	@cp userland/crash/target/$(TARGET)/release/crash $(BUILD)/iso-root/boot/crash
 	@cp $(BUILD)/journal.wasm $(BUILD)/iso-root/boot/journal.wasm
 	@cp limine.conf $(BUILD)/iso-root/boot/limine.conf
 	@cp $(LIMINE_DIR)/limine-binary/limine-bios.sys $(BUILD)/iso-root/
@@ -74,5 +76,5 @@ run: iso persist
 	$(QEMU) -machine q35,nvdimm=on -m 512M,slots=4,maxmem=1G -object memory-backend-file,id=pv,size=8M,mem-path=$(BUILD)/persist.img,share=on -device nvdimm,memdev=pv -drive if=none,id=hd0,format=raw,cache=writethrough,file=$(BUILD)/disk.img -device virtio-blk-pci,drive=hd0,bus=pcie.0,addr=0x10,disable-legacy=on -cdrom $(ISO) -display none -serial stdio -nic user,model=e1000,hostfwd=tcp:127.0.0.1:1234-:1234
 
 clean:
-	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target userland/netc/target userland/netd/target userland/klogd/target wasm/journal/target
+	rm -rf $(BUILD) boot/libhaema_kernel.a boot/kobjs boot/kobjs.sc kernel/target userland/vfsd/target userland/hello/target userland/kjournal/target userland/netc/target userland/netd/target userland/klogd/target userland/crash/target wasm/journal/target
 

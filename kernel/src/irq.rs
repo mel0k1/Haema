@@ -119,7 +119,9 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
             TICKS.fetch_add(1, Ordering::Relaxed);
             crate::net::poll();
             lapic_eoi();
-            sched::tick(frame)
+            let r = sched::tick(frame);
+            sched::try_respawn();
+            r
         }
         KEYBOARD => {
             lapic_eoi();

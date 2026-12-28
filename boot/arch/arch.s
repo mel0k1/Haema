@@ -254,27 +254,39 @@ irq_stub 47
 .section .text.arch.fault_plain, "ax"
 .global arch.fault_plain
 arch.fault_plain:
+        testb $3, 16(%rsp)
+        jz 1f
+        movq %rsp, %rdi
+        xorl %esi, %esi
+        call haema_fault
+1:
         movq (%rsp), %rdi
         movq 8(%rsp), %rdx
         xorl %esi, %esi
         xorl %ecx, %ecx
         cmpq $14, %rdi
-        jne 1f
+        jne 2f
         movq %cr2, %rsi
-1:
+2:
         call arch.fault
 
 .section .text.arch.fault_err, "ax"
 .global arch.fault_err
 arch.fault_err:
+        testb $3, 24(%rsp)
+        jz 1f
+        movq %rsp, %rdi
+        movl $1, %esi
+        call haema_fault
+1:
         movq (%rsp), %rdi
         movq 8(%rsp), %rcx
         movq 16(%rsp), %rdx
         xorl %esi, %esi
         cmpq $14, %rdi
-        jne 1f
+        jne 2f
         movq %cr2, %rsi
-1:
+2:
         call arch.fault
 
 .section .rodata.arch.isr_stub_table, "a"

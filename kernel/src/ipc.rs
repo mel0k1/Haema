@@ -57,13 +57,37 @@ static IPC: spin::Mutex<Ipc> = spin::Mutex::new(Ipc {
 
 pub fn create() -> u64 {
     let mut ipc = IPC.lock();
+    for k in 0..MAX_BOXES {
+        if !ipc.used[k] {
+            ipc.used[k] = true;
+            ipc.boxes[k].head = 0;
+            ipc.boxes[k].tail = 0;
+            return (k + 1) as u64;
+        }
+    }
     let id = ipc.next;
+    if (id as usize) > MAX_BOXES {
+        return 0;
+    }
     ipc.next += 1;
     let i = (id - 1) as usize;
     ipc.used[i] = true;
     ipc.boxes[i].head = 0;
     ipc.boxes[i].tail = 0;
     id
+}
+
+pub fn destroy(id: u64) {
+    if id == 0 {
+        return;
+    }
+    let mut ipc = IPC.lock();
+    let i = (id - 1) as usize;
+    if i < MAX_BOXES {
+        ipc.used[i] = false;
+        ipc.boxes[i].head = 0;
+        ipc.boxes[i].tail = 0;
+    }
 }
 
 pub fn send(id: u64, msg: Message) -> bool {

@@ -52,6 +52,26 @@ fn panic(info: &PanicInfo) -> ! {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn haema_fault(frame: *mut u64, has_err: u32) -> ! {
+    let vector = unsafe { frame.add(0).read_volatile() };
+    let rip_off = if has_err != 0 { 2 } else { 1 };
+    let rip = unsafe { frame.add(rip_off).read_volatile() };
+    let err = if has_err != 0 {
+        unsafe { frame.add(1).read_volatile() }
+    } else {
+        0
+    };
+    log::puts("fault: vec=");
+    log::dec64(vector);
+    log::puts(" err=0x");
+    log::hex64(err);
+    log::puts(" rip=0x");
+    log::hex64(rip);
+    log::putc(b'\n');
+    sched::fault_kill(frame, vector);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn haema_main(h: *const Handoff) -> ! {
     let info = unsafe { Handoff::read(h) };
     log::puts("Haema kernel online\n");

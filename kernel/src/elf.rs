@@ -81,21 +81,8 @@ pub fn spawn_all() {
     if n > 6 {
         spawn_image(6, CAP_IPC | CAP_KLOG | CAP_NET);
     }
-    const NAMES: [&[u8]; 7] = [b"vfsd", b"hello", b"klogd", b"kjournal", b"journal", b"netc", b"netd"];
-    for (i, nm) in NAMES.iter().enumerate() {
-        if i >= n as usize {
-            break;
-        }
-        let task = match i {
-            0 => vfsd,
-            1 => hello,
-            2 => klogd,
-            3 => kjournal,
-            _ => 0,
-        };
-        if task > 0 {
-            crate::registry::register(nm, sched::task_mbox(task), sched::task_caps(task));
-        }
+    if n > 7 {
+        spawn_image(7, CAP_IPC | CAP_KLOG);
     }
     syscall::set_vfs_box(sched::task_mbox(vfsd));
     syscall::set_journal_box(sched::task_mbox(kjournal));
@@ -117,7 +104,18 @@ fn die(msg: &str) -> ! {
     halt();
 }
 
-fn spawn_image(idx: u64, caps: u64) -> u64 {
+const MOD_NAMES: [&[u8]; 8] = [
+    b"vfsd",
+    b"hello",
+    b"klogd",
+    b"kjournal",
+    b"journal",
+    b"netc",
+    b"netd",
+    b"crash",
+];
+
+pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
     log::puts("elf: image ");
     log::dec64(idx);
     log::putc(b'\n');
@@ -145,7 +143,16 @@ fn spawn_image(idx: u64, caps: u64) -> u64 {
     if phentsize != PH_SIZE || phnum == 0 || phnum > 16 {
         die("bad program headers");
     }
-    let window = mm::reserve_window();
+    static WIN_SLOT: [core::sync::atomic::AtomicU64; 8] =
+        [const { core::sync::atomic::AtomicU64::new(0) }; 8];
+    let window = match WIN_SLOT[idx as usize].load(core::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let w = mm::reserve_window();
+            WIN_SLOT[idx as usize].store(w, core::sync::atomic::Ordering::Relaxed);
+            w
+        }
+        w => w,
+    };
     let mut mapped_until = 0u64;
     for i in 0..phnum {
         let ph = unsafe { img.add((phoff + i * PH_SIZE) as usize) };
@@ -192,5 +199,13 @@ fn spawn_image(idx: u64, caps: u64) -> u64 {
         }
     }
     let ustack = mm::alloc_ustack();
-    sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps)
+    let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx);
+    if idx < MOD_NAMES.len() as u64 {
+        crate::registry::register(
+            MOD_NAMES[idx as usize],
+            sched::task_mbox(id),
+            sched::task_caps(id),
+        );
+    }
+    id
 }

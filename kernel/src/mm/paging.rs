@@ -157,6 +157,10 @@ impl Vm {
     pub fn map_range(&mut self, base: u64, pages: u64, flags: PageTableFlags) {
         for i in 0..pages {
             let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(base + i * 4096));
+            if unsafe { self.mapper.translate_page(page) }.is_ok() {
+                let _ = unsafe { self.mapper.update_flags(page, flags) };
+                continue;
+            }
             let frame = match self.frames.alloc() {
                 Some(a) => PhysFrame::containing_address(PhysAddr::new(a)),
                 None => panic!("out of frames"),
