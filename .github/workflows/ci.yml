@@ -132,12 +132,20 @@ jobs:
           import json
           lines = [l for l in open('klog.jsonl', 'rb').read().splitlines() if l.strip()]
           assert lines, 'klog.jsonl empty'
+          batches = 0
+          records = 0
           for l in lines:
               d = json.loads(l)
-              assert set(d) >= {'b', 'i', 't', 'r'}, d
-              assert isinstance(d['t'], int) and d['t'] >= 0, d
-              assert d['r'], d
-          print('KLOGJSON PASS', len(lines), 'lines')"
+              if d.get('kind') == 'record':
+                  assert isinstance(d['tx'], int) and d['key'], d
+                  records += 1
+              else:
+                  assert set(d) >= {'b', 'i', 't', 'r'}, d
+                  assert isinstance(d['t'], int) and d['t'] >= 0, d
+                  assert d['r'], d
+                  batches += 1
+          assert batches > 0 and records > 0, (batches, records)
+          print('KLOGJSON PASS', batches, 'batch +', records, 'record lines')"
           python3 scripts/mkfat.py --read build/disk.img 16384 /JRNLSNAP > snap.bin
           test -s snap.bin
       - name: smoke test (boot 2, restore from snapshot)
@@ -152,10 +160,17 @@ jobs:
           import json
           lines = [l for l in open('klog2.jsonl', 'rb').read().splitlines() if l.strip()]
           assert lines, 'klog2.jsonl empty'
+          batches = 0
+          records = 0
           for l in lines:
               d = json.loads(l)
-              assert isinstance(d['t'], int) and d['t'] >= 0, d
-          print('KLOGJSON2 PASS', len(lines), 'lines')"
+              if d.get('kind') == 'record':
+                  records += 1
+              else:
+                  assert isinstance(d['t'], int) and d['t'] >= 0, d
+                  batches += 1
+          assert batches > 0, batches
+          print('KLOGJSON2 PASS', batches, 'batch +', records, 'record lines')"
           python3 scripts/mkfat.py --read build/disk.img 16384 /JRNLSNAP > snap2.bin
           test -s snap2.bin
       - uses: actions/upload-artifact@v4
