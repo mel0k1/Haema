@@ -3,6 +3,7 @@ target/
 boot/libhaema_kernel.a
 boot/kobjs/
 boot/kobjs.sc
+boot/kjournal
 *.iso
 *.o
 *.a
