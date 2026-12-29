@@ -281,6 +281,7 @@ fn put_klog_dec(mut v: u64) {
 
 #[panic_handler]
 fn pd(_i: &PanicInfo) -> ! {
+    klog(b"vfsd: panic\n");
     loop {}
 }
 
@@ -451,6 +452,15 @@ fn fat_lookup_ext(dir: u64, want: &[u8; 11]) -> Option<(u64, u64, u64, usize)> {
                         return None;
                     }
                     let dir_lba = FS_DATA_LBA + (c - 2) * FS_CLU_SEC + (e / 512) as u64;
+                    if traced() {
+                        let mut db = [0u8; 32];
+                        let dn = put_klog_dec_buf(size, &mut db);
+                        klog(b"vfsd: found ");
+                        klog(&FS_CLU[e..e + 11]);
+                        klog(b" size=");
+                        klog(&db[..dn]);
+                        klog(b"\n");
+                    }
                     return Some((clu, size, dir_lba, e % 512));
                 }
                 e += 32;
@@ -492,6 +502,19 @@ fn fat_dir_find_slot(dir: u64) -> Option<(u64, u64, usize)> {
 
 fn fat_set_size(dir_lba: u64, off: usize, size: u64) -> bool {
     unsafe {
+        if traced() {
+            let mut db = [0u8; 32];
+            let dn = put_klog_dec_buf(size, &mut db);
+            klog(b"vfsd: setsize ");
+            klog(&db[..dn]);
+            klog(b" lba=");
+            let d2 = put_klog_dec_buf(dir_lba, &mut db);
+            klog(&db[..d2]);
+            klog(b" off=");
+            let d3 = put_klog_dec_buf(off as u64, &mut db);
+            klog(&db[..d3]);
+            klog(b"\n");
+        }
         if !blk_read(dir_lba, 1, FS_SEC.as_mut_ptr()) {
             return false;
         }
@@ -853,7 +876,10 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
                 return (0, E_IO);
             }
             let off = (pos % clu_sec_bytes) as usize;
-            let want = (m[3] as usize).min(FD_FSIZE[i] as usize - pos as usize);
+            let room = (clu_sec_bytes as usize) - off;
+            let want = (m[3] as usize)
+                .min(FD_FSIZE[i] as usize - pos as usize)
+                .min(room);
             let mut n = 0usize;
             while n < want {
                 let b = FS_CLU[off + n];
