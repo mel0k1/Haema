@@ -94,6 +94,16 @@ pub const WIRE_CHUNK: u64 = 32
 /// Record transaction header tag: application events submitted to kjournal.
 pub const WIRE_TX: u64 = 0x7e1a_b1e7
 
+pub const WIRE_IDLE: u64 = 0x1d1e_1d1e
+
+test "wire tags distinct" {
+    assert WIRE_BATCH != WIRE_DATA
+    assert WIRE_TX != WIRE_BATCH
+    assert WIRE_IDLE != WIRE_TX
+    assert WIRE_IDLE != WIRE_DATA
+    assert WIRE_IDLE != WIRE_BATCH
+}
+
 /// One key=value record of a transaction.
 @derive(Eq, Show) pub struct Rec {
     pub key: str,
