@@ -73,8 +73,6 @@ static mut SAVE_COUNT: u64 = 0;
 const PERSIST_CAP: usize = 262144;
 static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
 
-static mut REQ_LOG: u64 = 0;
-
 const TREE_MAGIC: u64 = 0x4854_5245_3100_0000;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
@@ -975,14 +973,6 @@ fn run() -> ! {
     loop {
         let mut m = [0u64; 5];
         sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
-        unsafe {
-            if REQ_LOG < 16 {
-                REQ_LOG += 1;
-                klog(b"vfsd: req ");
-                put_klog_dec(m[0]);
-                klog(b"\n");
-            }
-        }
         let (val, err) = match m[0] {
             OP_OPEN => handle_open(&m),
             OP_READ => handle_read(&m),
