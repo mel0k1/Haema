@@ -148,6 +148,7 @@ jobs:
           print('KLOGJSON PASS', batches, 'batch +', records, 'record lines')"
           python3 scripts/mkfat.py --read build/disk.img 16384 /JRNLSNAP > snap.bin
           test -s snap.bin
+          wc -l < klog.jsonl > klog_count.txt
       - name: smoke test (boot 2, restore from snapshot)
         run: |
           timeout 300 make run > serial2.log || true
@@ -170,7 +171,9 @@ jobs:
                   assert isinstance(d['t'], int) and d['t'] >= 0, d
                   batches += 1
           assert batches > 0, batches
-          print('KLOGJSON2 PASS', batches, 'batch +', records, 'record lines')"
+          prev = int(open('klog_count.txt').read().strip())
+          assert len(lines) > prev, (prev, len(lines))
+          print('KLOGJSON2 PASS', batches, 'batch +', records, 'record lines, grew from', prev)"
           python3 scripts/mkfat.py --read build/disk.img 16384 /JRNLSNAP > snap2.bin
           test -s snap2.bin
       - uses: actions/upload-artifact@v4
