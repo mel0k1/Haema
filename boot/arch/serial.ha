@@ -1,6 +1,20 @@
 def com1: u16 = 0x3f8;
 
+fn require_owner(base: u16, length: u16, want: owner) void = {
+	for (let i: u16 = 0; i < length; i += 1) {
+		match (owner_of(base + i)) {
+		case let o: owner =>
+			if (o != want) {
+				halt();
+			};
+		case void =>
+			halt();
+		};
+	};
+};
+
 export fn init_serial() void = {
+	require_owner(com1, 8, owner::boot);
 	out8(com1 + 1, 0x00);
 	out8(com1 + 3, 0x80);
 	out8(com1, 0x01);
