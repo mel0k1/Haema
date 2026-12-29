@@ -46,7 +46,7 @@ struct RamFile {
 static FILES: [RamFile; 4] = [
     RamFile {
         name: b"/etc/motd",
-        data: b"Haema 0.3: vfsd serves files from ring 3\n",
+        data: b"Haema 0.5: vfsd serves files from ramfs\n",
     },
     RamFile {
         name: b"/dev/console",
@@ -73,7 +73,7 @@ static mut SAVE_COUNT: u64 = 0;
 const PERSIST_CAP: usize = 262144;
 static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
 
-const TREE_MAGIC: u64 = 0x4854_5245_3100_0000; 
+const TREE_MAGIC: u64 = 0x4854_5245_3100_0000;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_KIND: [u64; MAX_FD] = [0; MAX_FD];
@@ -328,13 +328,6 @@ fn fat_next(c: u64) -> u64 {
 
 fn fat_read_cluster(c: u64) -> bool {
     unsafe { blk_read(FS_DATA_LBA + (c - 2) * FS_CLU_SEC, FS_CLU_SEC, FS_CLU.as_mut_ptr()) }
-}
-
-fn fat_chain_head(c: u64) -> Option<u64> {
-    if c < 2 {
-        return None;
-    }
-    Some(c)
 }
 
 fn blk_write(lba: u64, n: u64, buf: *const u8) -> bool {
@@ -833,56 +826,6 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
         if FD_KIND[i] == KIND_CONSOLE {
             return (0, 0);
         }
-        if FD_KIND[i] == KIND_FATW {
-            if FD_TRUNC[i] && FD_FSIZE[i] > 0 {
-                fat_truncate(FD_CLUSTER[i], FD_DIRLBA[i], FD_DIROFF[i]);
-                FD_FSIZE[i] = 0;
-            }
-            FD_TRUNC[i] = false;
-            let want = m[3] as usize;
-            let mut written = 0usize;
-            while written < want {
-                let pos = FD_FSIZE[i] as usize;
-                let clu_bytes = (FS_CLU_SEC * 512) as usize;
-                let idx = (pos / clu_bytes) as u64;
-                let mut c = FD_CLUSTER[i];
-                let mut step = 0u64;
-                while step < idx {
-                    let nx = fat_next(c);
-                    if nx < 2 || nx >= 0x0ffffff8 {
-                        let ext = fat_extend(c);
-                        if ext == 0 {
-                            return (written as u64, E_IO);
-                        }
-                        c = ext;
-                        step += 1;
-                        continue;
-                    }
-                    c = nx;
-                    step += 1;
-                }
-                let off = (pos % clu_bytes) as usize;
-                let room = clu_bytes - off;
-                let take = want - written;
-                let span = if take < room { take } else { room };
-                if off + span > clu_bytes {
-                    return (written as u64, E_IO);
-                }
-                unsafe {
-                    let dst = FS_CLU.as_mut_ptr().add(off);
-                    core::ptr::copy_nonoverlapping((m[2] + written as u64) as *const u8, dst, span);
-                }
-                if !fat_write_cluster(c) {
-                    return (written as u64, E_IO);
-                }
-                FD_FSIZE[i] += span as u64;
-                written += span;
-            }
-            if !fat_set_size(FD_DIRLBA[i], FD_DIROFF[i], FD_FSIZE[i]) {
-                return (written as u64, E_IO);
-            }
-            return (written as u64, 0);
-        }
         if FD_KIND[i] == KIND_APPEND {
             let start = FD_POS[i];
             let left = (LOG_LEN - start) as u64;
@@ -975,6 +918,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             return (written as u64, 0);
         }
         if FD_KIND[i] == KIND_APPEND {
+            let start_len = LOG_LEN;
             let mut end = LOG_LEN + m[3] as usize;
             if end > LOG_CAP {
                 end = LOG_CAP;
@@ -990,7 +934,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             if SAVE_COUNT % 8 == 0 {
                 persist_save();
             }
-            return (end as u64 - LOG_LEN as u64 + m[3], 0);
+            return ((end - start_len) as u64, 0);
         }
         if FD_KIND[i] == KIND_SNAP {
             let start = FD_POS[i];
