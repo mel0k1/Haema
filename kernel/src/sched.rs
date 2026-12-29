@@ -319,6 +319,7 @@ pub fn deliver_reply(mbox: u64, m: crate::ipc::Message) -> bool {
         if let Some(t) = s.tasks[i].as_mut() {
             if t.mbox == mbox {
                 if t.pending_len >= PENDING_CAP {
+                    log::puts("sched: reply pending full\n");
                     return false;
                 }
                 t.pending[t.pending_len] = m;
@@ -337,6 +338,7 @@ pub fn deliver_reply(mbox: u64, m: crate::ipc::Message) -> bool {
             return true;
         }
     }
+    log::puts("sched: reply no task\n");
     false
 }
 
