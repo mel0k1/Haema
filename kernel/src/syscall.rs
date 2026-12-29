@@ -477,13 +477,17 @@ fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
             }
             return m.words[1];
         }
-        let m = ipc::recv(mbox);
-        if m.words[0] == REPLY_MAGIC {
-            if m.words[2] != 0 {
-                return neg(m.words[2]);
+        match ipc::try_recv(mbox) {
+            Some(m) => {
+                if m.words[0] == REPLY_MAGIC {
+                    if m.words[2] != 0 {
+                        return neg(m.words[2]);
+                    }
+                    return m.words[1];
+                }
+                sched::stash_current(m);
             }
-            return m.words[1];
+            None => sched::block_on_mailbox(mbox),
         }
-        sched::stash_current(m);
     }
 }
