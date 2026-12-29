@@ -395,6 +395,11 @@ fn fat_lookup_ext(dir: u64, want: &[u8; 11]) -> Option<(u64, u64, u64, usize)> {
     unsafe {
         let mut c = dir;
         loop {
+            let mut db = [0u8; 32];
+            let dn = put_klog_dec_buf(c, &mut db);
+            klog(b"vfsd: lke c=");
+            klog(&db[..dn]);
+            klog(b"\n");
             if c < 2 || fat_next(c) == 0 {
                 return None;
             }
@@ -708,6 +713,15 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
         }
     }
     let path = &pbuf[..plen];
+    {
+        let mut db = [0u8; 32];
+        let dn = put_klog_dec_buf(plen as u64, &mut db);
+        klog(b"vfsd: open plen=");
+        klog(&db[..dn]);
+        klog(b" path=");
+        klog(path);
+        klog(b"\n");
+    }
     let fat_wr: Option<&[u8; 11]> = if path == b"/var/log/klog.jsonl" {
         Some(b"KLOGJSON   ")
     } else if path == b"/var/log/journal.snapshot" {
@@ -798,6 +812,19 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
             }
             let clu_sec_bytes = FS_CLU_SEC * 512;
             let idx = pos / clu_sec_bytes;
+            {
+                let mut db = [0u8; 32];
+                let dn = put_klog_dec_buf(pos, &mut db);
+                klog(b"vfsd: rd pos=");
+                klog(&db[..dn]);
+                klog(b" size=");
+                let d2 = put_klog_dec_buf(FD_FSIZE[i], &mut db);
+                klog(&db[..d2]);
+                klog(b" want=");
+                let d3 = put_klog_dec_buf(m[3], &mut db);
+                klog(&db[..d3]);
+                klog(b"\n");
+            }
             let mut c = FD_CLUSTER[i];
             let mut step = 0u64;
             while step < idx {
@@ -973,6 +1000,11 @@ fn run() -> ! {
     loop {
         let mut m = [0u64; 5];
         sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
+        let mut db = [0u8; 32];
+        let dn = put_klog_dec_buf(m[0], &mut db);
+        klog(b"vfsd: got op=");
+        klog(&db[..dn]);
+        klog(b"\n");
         let (val, err) = match m[0] {
             OP_OPEN => handle_open(&m),
             OP_READ => handle_read(&m),
@@ -984,7 +1016,16 @@ fn run() -> ! {
             _ => (0, E_BADF),
         };
         let reply = [REPLY_MAGIC, val, err, 0, 0];
+        let mut warned = false;
         while sys(SYS_SEND, m[4], reply.as_ptr() as u64, 0) < 0 {
+            if !warned {
+                warned = true;
+                let mut wb = [0u8; 32];
+                let wn = put_klog_dec_buf(m[4] & !(1 << 63), &mut wb);
+                klog(b"vfsd: rep wait to=");
+                klog(&wb[..wn]);
+                klog(b"\n");
+            }
             sys(SYS_YIELD, 0, 0, 0);
         }
     }
