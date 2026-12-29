@@ -10,6 +10,8 @@ pub const QUANTUM: u64 = 10;
 
 static QUANTUM_LEFT: AtomicU64 = AtomicU64::new(QUANTUM);
 static BLOCK_REQ: AtomicU64 = AtomicU64::new(0);
+static BLOCK_SNAP: AtomicU64 = AtomicU64::new(0);
+static WAKE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const STACK_PAGES: u64 = 16;
 const FRAME_SLOTS: usize = 22;
@@ -281,8 +283,13 @@ pub fn current_caps() -> u64 {
 }
 
 pub fn block_on_mailbox(mbox: u64) {
+    BLOCK_SNAP.store(WAKE_SEQ.load(Ordering::SeqCst), Ordering::SeqCst);
     BLOCK_REQ.store(mbox, Ordering::SeqCst);
     unsafe { core::arch::asm!("int 0x40", options(nomem, nostack)) };
+}
+
+pub fn note_wake() {
+    WAKE_SEQ.fetch_add(1, Ordering::SeqCst);
 }
 
 pub fn wake_mailbox(mbox: u64) {
@@ -316,6 +323,7 @@ pub fn deliver_reply(mbox: u64, m: crate::ipc::Message) -> bool {
                 }
                 t.pending[t.pending_len] = m;
                 t.pending_len += 1;
+                WAKE_SEQ.fetch_add(1, Ordering::SeqCst);
                 wake = t.state == BLOCKED;
                 hit = true;
             }
@@ -377,7 +385,9 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
         return 0;
     };
     if nid == cur {
-        s.push(cur);
+        if mbox == 0 {
+            s.push(cur);
+        }
         QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
         return 0;
     }
@@ -387,16 +397,10 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
 
 pub fn yield_handler(frame: *mut u64) -> u64 {
     let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
-    
-    
-    
-    if mbox != 0 {
-        if let Some(m) = ipc::try_recv(mbox) {
-            stash_current(m);
-            return 0;
-        }
-    }
     let mut s = SCHED.lock();
+    if mbox != 0 && WAKE_SEQ.load(Ordering::SeqCst) != BLOCK_SNAP.load(Ordering::SeqCst) {
+        return 0;
+    }
     pick_next(&mut s, frame, mbox)
 }
 

@@ -104,6 +104,7 @@ pub fn send(id: u64, msg: Message) -> bool {
         return false;
     }
     drop(ipc);
+    sched::note_wake();
     sched::wake_mailbox(id);
     true
 }
