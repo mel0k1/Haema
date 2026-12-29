@@ -391,6 +391,7 @@ fn restore_sandbox() {
     let snap = unsafe { &mut SNAP };
     let n = read_file(SNAP_PATH, snap);
     if n <= 0 {
+        klog(b"kjournal: snap read failed\n");
         return;
     }
     let mut rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);

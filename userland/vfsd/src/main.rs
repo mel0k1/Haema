@@ -973,6 +973,9 @@ fn run() -> ! {
     loop {
         let mut m = [0u64; 5];
         sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
+        klog(b"vfsd: req ");
+        put_klog_dec(m[0]);
+        klog(b"\n");
         let (val, err) = match m[0] {
             OP_OPEN => handle_open(&m),
             OP_READ => handle_read(&m),
