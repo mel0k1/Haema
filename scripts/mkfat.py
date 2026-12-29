@@ -85,5 +85,81 @@ def main(out, motd_path=None):
     print("fat image:", out, len(motd), "bytes motd")
 
 
+def parse_bpb(img, fs_lba):
+    off = fs_lba * SECT
+    bpb = img[off:off + SECT]
+    if bpb[82:90] != b"FAT32   ":
+        raise SystemExit("mkfat: no fat32 signature at lba %d" % fs_lba)
+    clu_sec = bpb[13]
+    reserved, = struct.unpack_from("<H", bpb, 14)
+    fatsz, = struct.unpack_from("<I", bpb, 36)
+    root, = struct.unpack_from("<I", bpb, 44)
+    if not clu_sec or not fatsz or root < 2:
+        raise SystemExit("mkfat: bad bpb at lba %d" % fs_lba)
+    return clu_sec, reserved, fatsz, root
+
+
+def read_path(img, fs_lba, path):
+    clu_sec, reserved, fatsz, root = parse_bpb(img, fs_lba)
+    fat_off = (fs_lba + reserved) * SECT
+    data_lba = fs_lba + reserved + 2 * fatsz
+    clu_bytes = clu_sec * SECT
+
+    def nxt(c):
+        e, = struct.unpack_from("<I", img, fat_off + c * 4)
+        return e
+
+    def clu(c):
+        o = (data_lba + (c - 2) * clu_sec) * SECT
+        return img[o:o + clu_bytes]
+
+    def name11(comp):
+        nm = bytearray(b" " * 11)
+        b = comp.upper().encode()[:8]
+        nm[:len(b)] = b
+        return bytes(nm)
+
+    def lookup(dir_clu, nm):
+        c = dir_clu
+        while 2 <= c < 0x0ffffff8:
+            data = clu(c)
+            for e in range(0, len(data), 32):
+                b0 = data[e]
+                if b0 == 0:
+                    return None
+                if b0 == 0xe5 or data[e + 11] & 0x08:
+                    continue
+                if data[e:e + 11] == nm:
+                    lo, = struct.unpack_from("<H", data, e + 26)
+                    hi, = struct.unpack_from("<H", data, e + 20)
+                    size, = struct.unpack_from("<I", data, e + 28)
+                    return (lo | (hi << 16), size)
+            c = nxt(c)
+        return None
+
+    comps = [c for c in path.split("/") if c]
+    if not comps:
+        raise SystemExit("mkfat: bad path: %s" % path)
+    cur = root
+    for i, comp in enumerate(comps):
+        found = lookup(cur, name11(comp))
+        if found is None:
+            raise SystemExit("mkfat: not found: %s" % path)
+        c, size = found
+        if i + 1 == len(comps):
+            out = b""
+            while 2 <= c < 0x0ffffff8 and len(out) < size:
+                out += clu(c)[:size - len(out)]
+                c = nxt(c)
+            if len(out) != size:
+                raise SystemExit("mkfat: short read: %s" % path)
+            return out
+        cur = c
+
+
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
+    if len(sys.argv) >= 2 and sys.argv[1] == "--read":
+        img = open(sys.argv[2], "rb").read()
+        sys.stdout.buffer.write(read_path(img, int(sys.argv[3]), sys.argv[4]))
+    else:
+        main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
