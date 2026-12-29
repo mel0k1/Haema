@@ -432,6 +432,24 @@ fn fat_lookup_ext(dir: u64, want: &[u8; 11]) -> Option<(u64, u64, u64, usize)> {
                         return None;
                     }
                     let dir_lba = FS_DATA_LBA + (c - 2) * FS_CLU_SEC + (e / 512) as u64;
+                    {
+                        let mut db = [0u8; 32];
+                        klog(b"vfsd: found ");
+                        klog(&FS_CLU[e..e + 11]);
+                        klog(b" clu=");
+                        let d1 = put_klog_dec_buf(clu, &mut db);
+                        klog(&db[..d1]);
+                        klog(b" size=");
+                        let d2 = put_klog_dec_buf(size, &mut db);
+                        klog(&db[..d2]);
+                        klog(b" lba=");
+                        let d3 = put_klog_dec_buf(dir_lba, &mut db);
+                        klog(&db[..d3]);
+                        klog(b" off=");
+                        let d4 = put_klog_dec_buf((e % 512) as u64, &mut db);
+                        klog(&db[..d4]);
+                        klog(b"\n");
+                    }
                     return Some((clu, size, dir_lba, e % 512));
                 }
                 e += 32;
@@ -490,6 +508,16 @@ fn fat_write_cluster(c: u64) -> bool {
 
 fn fat_extend(last: u64) -> u64 {
     let nc = fat_alloc();
+    {
+        let mut db = [0u8; 32];
+        klog(b"vfsd: ext last=");
+        let d1 = put_klog_dec_buf(last, &mut db);
+        klog(&db[..d1]);
+        klog(b" new=");
+        let d2 = put_klog_dec_buf(nc, &mut db);
+        klog(&db[..d2]);
+        klog(b"\n");
+    }
     if nc == 0 {
         return 0;
     }
@@ -508,6 +536,19 @@ fn fat_extend(last: u64) -> u64 {
 
 fn fat_truncate(head: u64, dir_lba: u64, off: usize) -> bool {
     unsafe {
+    {
+        let mut db = [0u8; 32];
+        klog(b"vfsd: trun head=");
+        let d1 = put_klog_dec_buf(head, &mut db);
+        klog(&db[..d1]);
+        klog(b" lba=");
+        let d2 = put_klog_dec_buf(dir_lba, &mut db);
+        klog(&db[..d2]);
+        klog(b" off=");
+        let d3 = put_klog_dec_buf(off as u64, &mut db);
+        klog(&db[..d3]);
+        klog(b"\n");
+    }
         let mut c = fat_next(head);
         while c >= 2 && c < 0x0ffffff8 {
             let nx = fat_next(c);
@@ -526,6 +567,18 @@ fn fat_truncate(head: u64, dir_lba: u64, off: usize) -> bool {
 fn fat_create(dir: u64, name: &[u8; 11]) -> Option<(u64, u64, u64, usize)> {
     let (dir_lba, _dc, off) = fat_dir_find_slot(dir)?;
     let clu = fat_alloc();
+    {
+        let mut db = [0u8; 32];
+        klog(b"vfsd: create ");
+        klog(name);
+        klog(b" lba=");
+        let d1 = put_klog_dec_buf(dir_lba, &mut db);
+        klog(&db[..d1]);
+        klog(b" off=");
+        let d2 = put_klog_dec_buf(off as u64, &mut db);
+        klog(&db[..d2]);
+        klog(b"\n");
+    }
     if clu == 0 {
         return None;
     }
