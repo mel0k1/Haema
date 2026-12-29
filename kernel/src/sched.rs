@@ -301,6 +301,37 @@ pub fn wake_mailbox(mbox: u64) {
     }
 }
 
+pub fn deliver_reply(mbox: u64, m: crate::ipc::Message) -> bool {
+    if mbox == 0 {
+        return false;
+    }
+    let mut s = SCHED.lock();
+    for i in 0..MAX_TASKS {
+        let mut hit = false;
+        let mut wake = false;
+        if let Some(t) = s.tasks[i].as_mut() {
+            if t.mbox == mbox {
+                if t.pending_len >= PENDING_CAP {
+                    return false;
+                }
+                t.pending[t.pending_len] = m;
+                t.pending_len += 1;
+                wake = t.state == BLOCKED;
+                hit = true;
+            }
+        }
+        if hit {
+            if wake {
+                let id = (i + 1) as u64;
+                s.get(id).state = READY;
+                s.push(id);
+            }
+            return true;
+        }
+    }
+    false
+}
+
 fn switch_to(s: &mut Scheduler, nid: u64) -> u64 {
     let next = {
         let t = s.get(nid);

@@ -465,7 +465,7 @@ fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
         return neg(E_IO);
     }
     let req = Message {
-        words: [op, a, b, c, mbox],
+        words: [op, a, b, c, mbox | ipc::REPLY_TAG],
     };
     if !ipc::send(vfs, req) {
         return neg(E_BUSY);

@@ -9,6 +9,7 @@ pub struct Message {
 
 const CAP: usize = 128;
 pub const MAX_BOXES: usize = 8;
+pub const REPLY_TAG: u64 = 1 << 63;
 
 pub struct Mailbox {
     ring: [Option<Message>; CAP],
@@ -91,6 +92,9 @@ pub fn destroy(id: u64) {
 }
 
 pub fn send(id: u64, msg: Message) -> bool {
+    if id & REPLY_TAG != 0 {
+        return sched::deliver_reply(id & !REPLY_TAG, msg);
+    }
     let mut ipc = IPC.lock();
     let i = (id - 1) as usize;
     if i >= MAX_BOXES || !ipc.used[i] {
