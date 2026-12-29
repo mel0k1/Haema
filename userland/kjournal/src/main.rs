@@ -382,7 +382,8 @@ fn read_file(path: &[u8], out: &mut [u8]) -> i64 {
     }
     let mut got = 0usize;
     while got < out.len() {
-        let n = sys(SYS_READ, fd as u64, out.as_mut_ptr().add(got) as u64, (out.len() - got) as u64);
+        let p = unsafe { out.as_mut_ptr().add(got) };
+        let n = sys(SYS_READ, fd as u64, p as u64, (out.len() - got) as u64);
         if n <= 0 {
             break;
         }
