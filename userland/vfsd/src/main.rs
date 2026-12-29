@@ -896,6 +896,9 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
                     step += 1;
                 }
                 let off = (pos % clu_bytes) as usize;
+                if off > 0 && !fat_read_cluster(c) {
+                    return (written as u64, E_IO);
+                }
                 let room = clu_bytes - off;
                 let take = want - written;
                 let span = if take < room { take } else { room };
