@@ -74,21 +74,12 @@ fn pack64(b: &[u8], at: usize) -> u64 {
 
 
 
-static mut WAITED: bool = false;
-
 fn send_frames(mbox: u64, batch_no: u64, data: &[u8]) {
     let n = ((data.len() + CHUNK - 1) / CHUNK) as u64;
     let h = [WIRE_BATCH, batch_no, data.len() as u64, n, 0];
     while sys(SYS_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
-        unsafe {
-            if !WAITED {
-                WAITED = true;
-                klog(b"klogd: ring wait\n");
-            }
-        }
         sys(SYS_YIELD, 0, 0, 0);
     }
-    unsafe { WAITED = false; }
     let mut off = 0usize;
     while off < data.len() {
         let f = [
@@ -99,17 +90,10 @@ fn send_frames(mbox: u64, batch_no: u64, data: &[u8]) {
             pack64(data, off + 24),
         ];
         while sys(SYS_SEND, mbox, f.as_ptr() as u64, 0) < 0 {
-            unsafe {
-                if !WAITED {
-                    WAITED = true;
-                    klog(b"klogd: ring wait\n");
-                }
-            }
             sys(SYS_YIELD, 0, 0, 0);
         }
         off += CHUNK;
     }
-    unsafe { WAITED = false; }
 }
 
 fn run() -> ! {

@@ -468,7 +468,6 @@ fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
         words: [op, a, b, c, mbox | ipc::REPLY_TAG],
     };
     if !ipc::send(vfs, req) {
-        log::puts("vfs: ring busy\n");
         return neg(E_BUSY);
     }
     loop {

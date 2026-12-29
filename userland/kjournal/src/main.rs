@@ -83,7 +83,6 @@ static mut SNAP_DONE: bool = false;
 static mut SNAP: [u8; 131072] = [0; 131072];
 static mut BACK: [u8; 131072] = [0; 131072];
 static mut TX_LAST_SEEN: bool = false;
-static mut RECV_N: u64 = 0;
 
 fn put(out: &mut [u8], pos: &mut usize, b: u8) {
     if *pos < out.len() {
@@ -498,12 +497,6 @@ fn run() -> ! {
         }
         let mut m = [0u64; 5];
         sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
-        unsafe {
-            RECV_N += 1;
-            if RECV_N % 64 == 1 {
-                klog(b"kjournal: spin\n");
-            }
-        }
         if m[0] == WIRE_BATCH || m[0] == WIRE_TX {
 
 
@@ -513,11 +506,6 @@ fn run() -> ! {
                     CUR_BATCH = m[1];
                     BATCH_LEN = 0;
                     WANT_FRAMES = m[3];
-                    klog(b"kjournal: hdr b=");
-                    put_klog_dec(m[1]);
-                    klog(b" f=");
-                    put_klog_dec(m[3]);
-                    klog(b"\n");
                 } else {
                     TX_NO = m[1];
                     TX_LEN = 0;
@@ -551,17 +539,10 @@ fn run() -> ! {
                     WANT_FRAMES -= 1;
                     if WANT_FRAMES == 0 {
                         let no = CUR_BATCH;
-                        klog(b"kjournal: staged\n");
                         let n = journal_batch(fd, no);
-                        klog(b"kjournal: wrote ");
-                        put_klog_dec(n);
-                        klog(b"\n");
                         lines_total += n;
                         batches += 1;
                         let added = feed_batch();
-                        klog(b"kjournal: fed ");
-                        put_klog_dec(added as u64);
-                        klog(b"\n");
                         if added > 0 && !WASM_SEEN {
                             WASM_SEEN = true;
                             klog(b"kjournal: wasm added ");

@@ -17,7 +17,7 @@ const STACK_PAGES: u64 = 16;
 const FRAME_SLOTS: usize = 22;
 const MAX_TASKS: usize = 8;
 const QUEUE_CAP: usize = 64;
-const PENDING_CAP: usize = 256;
+const PENDING_CAP: usize = 512;
 
 const USER_CS: u64 = 0x33;
 const USER_SS: u64 = 0x2b;
@@ -33,6 +33,7 @@ pub struct Task {
     pub mod_idx: u64,
     pub pending: [crate::ipc::Message; PENDING_CAP],
     pub pending_len: usize,
+    pub reply: Option<crate::ipc::Message>,
 }
 
 const READY: u8 = 0;
@@ -122,6 +123,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
         mod_idx: mod_idx,
         pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
         pending_len: 0,
+        reply: None,
     });
     s.push(id);
     id
@@ -252,22 +254,7 @@ pub fn take_pending_current() -> Option<crate::ipc::Message> {
 pub fn take_reply_current() -> Option<crate::ipc::Message> {
     let mut s = SCHED.lock();
     let cur = s.current;
-    let t = s.get(cur);
-    let mut i = 0;
-    while i < t.pending_len {
-        if t.pending[i].words[0] == crate::syscall::REPLY_MAGIC {
-            let m = t.pending[i];
-            let mut j = i + 1;
-            while j < t.pending_len {
-                t.pending[j - 1] = t.pending[j];
-                j += 1;
-            }
-            t.pending_len -= 1;
-            return Some(m);
-        }
-        i += 1;
-    }
-    None
+    s.get(cur).reply.take()
 }
 
 pub fn current_mbox() -> u64 {
@@ -318,12 +305,11 @@ pub fn deliver_reply(mbox: u64, m: crate::ipc::Message) -> bool {
         let mut wake = false;
         if let Some(t) = s.tasks[i].as_mut() {
             if t.mbox == mbox {
-                if t.pending_len >= PENDING_CAP {
-                    log::puts("sched: reply pending full\n");
+                if t.reply.is_some() {
+                    log::puts("sched: reply slot taken\n");
                     return false;
                 }
-                t.pending[t.pending_len] = m;
-                t.pending_len += 1;
+                t.reply = Some(m);
                 WAKE_SEQ.fetch_add(1, Ordering::SeqCst);
                 wake = t.state == BLOCKED;
                 hit = true;
