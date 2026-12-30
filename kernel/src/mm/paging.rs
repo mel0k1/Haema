@@ -1,3 +1,4 @@
+use core::sync::atomic::{AtomicU64, Ordering};
 use x86_64::registers::control::{Cr3, Cr3Flags};
 use x86_64::structures::paging::{
     Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB, Size2MiB,
@@ -6,11 +7,15 @@ use x86_64::{PhysAddr, VirtAddr};
 
 use super::frame::{self, FrameAlloc};
 use crate::handoff::Handoff;
+use spin::Mutex;
 
 pub struct Vm {
     pub mapper: OffsetPageTable<'static>,
-    pub frames: FrameAlloc,
 }
+
+pub static FRAMES: Mutex<Option<FrameAlloc>> = Mutex::new(None);
+static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+pub static HH: AtomicU64 = AtomicU64::new(0);
 
 pub const KERNEL_MAP_BYTES: u64 = 0x800000;
 
@@ -147,10 +152,13 @@ pub fn init(info: &Handoff) -> Vm {
         let phys = if m.addr >= hhdm { m.addr - hhdm } else { m.addr };
         frame::reserve_range(phys, m.size);
     }
+    *FRAMES.lock() = Some(frames);
+    KERNEL_ROOT.store(new_l4, Ordering::Relaxed);
+    HH.store(hhdm, Ordering::Relaxed);
     let l4: &'static mut PageTable =
         unsafe { &mut *((new_l4 + hhdm) as *mut PageTable) };
     let mapper = unsafe { OffsetPageTable::new(l4, VirtAddr::new(hhdm)) };
-    Vm { mapper, frames }
+    Vm { mapper }
 }
 
 impl Vm {
@@ -161,13 +169,21 @@ impl Vm {
                 let _ = unsafe { self.mapper.update_flags(page, flags) };
                 continue;
             }
-            let frame = match self.frames.alloc() {
-                Some(a) => PhysFrame::containing_address(PhysAddr::new(a)),
-                None => panic!("out of frames"),
+            let frame = {
+                let mut frames = FRAMES.lock();
+                let frames = frames.as_mut().expect("frames");
+                match frames.alloc() {
+                    Some(a) => PhysFrame::containing_address(PhysAddr::new(a)),
+                    None => panic!("out of frames"),
+                }
             };
-            unsafe { self.mapper.map_to(page, frame, flags, &mut self.frames) }
-                .expect("map_to failed")
-                .flush();
+            unsafe {
+                let mut frames = FRAMES.lock();
+                let frames = frames.as_mut().expect("frames");
+                self.mapper.map_to(page, frame, flags, frames)
+            }
+            .expect("map_to failed")
+            .flush();
         }
     }
 
@@ -191,9 +207,13 @@ impl Vm {
         if existing.is_some() {
             self.unmap_page(va);
         }
-        unsafe { self.mapper.map_to(page, frame, flags, &mut self.frames) }
-            .expect("map_frame failed")
-            .flush();
+        unsafe {
+            let mut frames = FRAMES.lock();
+            let frames = frames.as_mut().expect("frames");
+            self.mapper.map_to(page, frame, flags, frames)
+        }
+        .expect("map_frame failed")
+        .flush();
     }
 
     pub fn translate_va(&mut self, va: u64) -> u64 {
@@ -209,4 +229,143 @@ impl Vm {
             }
         }
     }
+}
+
+
+pub fn hhdm_off() -> u64 {
+    HH.load(Ordering::Relaxed)
+}
+
+pub fn new_user_root() -> u64 {
+    let hh = HH.load(Ordering::Relaxed);
+    let mut frames = FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let l4 = frames.alloc().expect("user root frame");
+    unsafe { core::ptr::write_bytes((l4 + hh) as *mut PageTable, 0, 1) };
+    let kroot = KERNEL_ROOT.load(Ordering::Relaxed);
+    let src = (kroot + hh) as *const PageTable;
+    let dst = (l4 + hh) as *mut PageTable;
+    let mut i = 256usize;
+    while i < 512 {
+        unsafe {
+            let e = &(*src)[i];
+            (*dst)[i] = *e;
+        }
+        i += 1;
+    }
+    l4
+}
+
+pub fn map_range_at_user(root: u64, va: u64, pages: u64, exec: bool) {
+    let hh = HH.load(Ordering::Relaxed);
+    let mut frames = FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let utf = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    let leaf = if exec { utf } else { utf | PageTableFlags::NO_EXECUTE };
+    let l4 = (root + hh) as *mut PageTable;
+    let mut i = 0u64;
+    while i < pages {
+        let page = Page::containing_address(VirtAddr::new(va + i * 4096));
+        let l3 = ensure_child(unsafe { &mut *l4 }, page.p4_index().into(), utf, frames, hh);
+        let l2 = ensure_child(l3, page.p3_index().into(), utf, frames, hh);
+        let l1 = ensure_child(l2, page.p2_index().into(), utf, frames, hh);
+        let frame = frames.alloc().expect("user frame");
+        l1[page.p1_index()].set_addr(PhysAddr::new(frame), leaf);
+        i += 1;
+    }
+}
+
+pub fn map_phys_at_user(root: u64, va: u64, phys: u64) {
+    let hh = HH.load(Ordering::Relaxed);
+    let mut frames = FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let utf = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE | PageTableFlags::NO_EXECUTE;
+    let page = Page::containing_address(VirtAddr::new(va));
+    let l4 = (root + hh) as *mut PageTable;
+    let l3 = ensure_child(unsafe { &mut *l4 }, page.p4_index().into(), utf, frames, hh);
+    let l2 = ensure_child(l3, page.p3_index().into(), utf, frames, hh);
+    let l1 = ensure_child(l2, page.p2_index().into(), utf, frames, hh);
+    l1[page.p1_index()].set_addr(PhysAddr::new(phys), utf);
+}
+
+pub fn translate_at(root: u64, va: u64) -> u64 {
+    let hh = HH.load(Ordering::Relaxed);
+    let i4 = ((va >> 39) & 0x1ff) as usize;
+    let i3 = ((va >> 30) & 0x1ff) as usize;
+    let i2 = ((va >> 21) & 0x1ff) as usize;
+    let i1 = ((va >> 12) & 0x1ff) as usize;
+    let read = |phys: u64, idx: usize| -> Option<(u64, bool)> {
+        let e = &unsafe { ((phys + hh) as *const PageTable).as_ref()? }[idx];
+        if !e.flags().contains(PageTableFlags::PRESENT) {
+            return None;
+        }
+        Some((e.addr().as_u64(), e.flags().contains(PageTableFlags::HUGE_PAGE)))
+    };
+    let walk = |root: u64| -> Option<u64> {
+        let (l3, huge) = read(root, i4)?;
+        if huge {
+            return Some((l3 & !0x3fff_ffff) + (va & 0x3fff_ffff));
+        }
+        let (l2, huge) = read(l3, i3)?;
+        if huge {
+            return Some((l2 & !0x1f_ffff) + (va & 0x1f_ffff));
+        }
+        let (l1, huge) = read(l2, i2)?;
+        if huge {
+            return Some((l1 & !0xfff) + (va & 0xfff));
+        }
+        let (l0, _) = read(l1, i1)?;
+        Some(l0 + (va & 0xfff))
+    };
+    walk(root).unwrap_or(0)
+}
+
+pub fn free_user_tree(root: u64) {
+    let hh = HH.load(Ordering::Relaxed);
+    let mut frames = FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let l4 = (root + hh) as *mut PageTable;
+    let mut i4 = 0usize;
+    while i4 < 256 {
+        let e4 = unsafe { &(*l4)[i4] };
+        if e4.flags().contains(PageTableFlags::PRESENT) {
+            let l3p = e4.addr().as_u64();
+            let l3 = (l3p + hh) as *mut PageTable;
+            let mut i3 = 0usize;
+            while i3 < 512 {
+                let e3 = unsafe { &(*l3)[i3] };
+                if e3.flags().contains(PageTableFlags::PRESENT)
+                    && !e3.flags().contains(PageTableFlags::HUGE_PAGE)
+                {
+                    let l2p = e3.addr().as_u64();
+                    let l2 = (l2p + hh) as *mut PageTable;
+                    let mut i2 = 0usize;
+                    while i2 < 512 {
+                        let e2 = unsafe { &(*l2)[i2] };
+                        if e2.flags().contains(PageTableFlags::PRESENT)
+                            && !e2.flags().contains(PageTableFlags::HUGE_PAGE)
+                        {
+                            let l1p = e2.addr().as_u64();
+                            let l1 = (l1p + hh) as *mut PageTable;
+                            let mut i1 = 0usize;
+                            while i1 < 512 {
+                                let e1 = unsafe { &(*l1)[i1] };
+                                if e1.flags().contains(PageTableFlags::PRESENT) {
+                                    frames.free(e1.addr().as_u64());
+                                }
+                                i1 += 1;
+                            }
+                            frames.free(l1p);
+                        }
+                        i2 += 1;
+                    }
+                    frames.free(l2p);
+                }
+                i3 += 1;
+            }
+            frames.free(l3p);
+        }
+        i4 += 1;
+    }
+    frames.free(root);
 }

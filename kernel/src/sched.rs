@@ -32,6 +32,7 @@ pub struct Task {
     pub caps: u64,
     pub sysc: bool,
     pub mod_idx: u64,
+    pub root: u64,
     pub pending: [crate::ipc::Message; PENDING_CAP],
     pub pending_len: usize,
     pub reply: Option<crate::ipc::Message>,
@@ -99,7 +100,7 @@ pub fn task_count() -> u64 {
     s.tasks.len() as u64
 }
 
-fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64, mod_idx: u64) -> u64 {
+fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64, mod_idx: u64, root: u64) -> u64 {
     let mut s = SCHED.lock();
     let mut i = None;
     for k in 0..s.tasks.len() {
@@ -130,6 +131,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
         caps,
         sysc: false,
         mod_idx: mod_idx,
+        root,
         pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
         pending_len: 0,
         reply: None,
@@ -138,8 +140,8 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
     id
 }
 
-pub fn spawn_user(entry: u64, ustack: u64, caps: u64, mod_idx: u64) -> u64 {
-    register_task(caps, entry, USER_SS, ustack, USER_CS, USER_RFLAGS, mod_idx)
+pub fn spawn_user(entry: u64, ustack: u64, caps: u64, mod_idx: u64, root: u64) -> u64 {
+    register_task(caps, entry, USER_SS, ustack, USER_CS, USER_RFLAGS, mod_idx, root)
 }
 
 unsafe fn build_frame(base: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64) {
@@ -200,8 +202,10 @@ pub fn dispatch() -> ! {
             t.state = RUNNING;
             t.ctx
         };
+        let root = s.get(id).root;
         s.current = id;
         let kstack = s.get(id).kstack;
+        mm::load_root(root);
         cpu::enter_task(kstack);
         next
     };
@@ -377,8 +381,10 @@ fn switch_to(s: &mut Scheduler, nid: u64) -> u64 {
         t.state = RUNNING;
         t.ctx
     };
+    let root = s.get(nid).root;
     s.current = nid;
     let kstack = s.get(nid).kstack;
+    mm::load_root(root);
     cpu::enter_task(kstack);
     let sysc = s.get(nid).sysc;
     next | (sysc as u64)
@@ -452,6 +458,9 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         match s.pop() {
             Some(nid) => {
                 QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+                let nid_root = s.get(nid).root;
+                mm::load_root(nid_root);
+                mm::free_user_tree(dead_root);
                 switch_to(&mut s, nid)
             }
             None => {
@@ -490,7 +499,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
     {
         let mut s = SCHED.lock();
         let cur = s.current;
-        let (mod_idx, caps, t_mbox) = {
+        let (mod_idx, caps, t_mbox, dead_root) = {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
                 Some(t) => {
@@ -515,9 +524,9 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
                     msg[mp] = b'\n';
                     mp += 1;
                     log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-                    (t.mod_idx, t.caps, t.mbox)
+                    (t.mod_idx, t.caps, t.mbox, t.root)
                 }
-                None => (NO_MOD, 0, 0),
+                None => (NO_MOD, 0, 0, 0),
             }
         };
         let i = (cur - 1) as usize;
@@ -556,6 +565,12 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         match s.pop() {
             Some(nid) => {
                 QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+                let nid_root = s.get(nid).root;
+                mm::load_root(nid_root);
+                if dead_root != 0 {
+                    crate::mm::window_teardown(dead_root);
+                    mm::free_user_tree(dead_root);
+                }
                 switch_to(&mut s, nid)
             }
             None => {

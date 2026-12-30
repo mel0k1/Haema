@@ -98,7 +98,8 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a1, a2) || a2 == 0 || a2 > PATH_MAX {
                 neg(E_INVAL)
             } else {
-                vfs_roundtrip(1, a1, a2, 0)
+                mm::window_put(a1, a2);
+                vfs_roundtrip(1, mm::WINDOW_VA, a2, 0)
             }
         }
         S_READ => {
@@ -107,7 +108,11 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a2, a3) || a3 > IO_MAX {
                 neg(E_INVAL)
             } else {
-                vfs_roundtrip(2, a1, a2, a3)
+                let n = vfs_roundtrip(2, a1, mm::WINDOW_VA, a3);
+                if n > 0 {
+                    mm::window_get(a2, n);
+                }
+                n
             }
         }
         S_WRITE => {
@@ -116,7 +121,8 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a2, a3) || a3 > IO_MAX {
                 neg(E_INVAL)
             } else {
-                vfs_roundtrip(3, a1, a2, a3)
+                mm::window_put(a2, a3);
+                vfs_roundtrip(3, a1, mm::WINDOW_VA, a3)
             }
         }
         S_CLOSE => {

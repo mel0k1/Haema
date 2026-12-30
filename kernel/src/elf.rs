@@ -142,17 +142,7 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
     if phentsize != PH_SIZE || phnum == 0 || phnum > 16 {
         die("bad program headers");
     }
-    static WIN_SLOT: [core::sync::atomic::AtomicU64; 8] =
-        [const { core::sync::atomic::AtomicU64::new(0) }; 8];
-    let window = match WIN_SLOT[idx as usize].load(core::sync::atomic::Ordering::Relaxed) {
-        0 => {
-            let w = mm::reserve_window();
-            WIN_SLOT[idx as usize].store(w, core::sync::atomic::Ordering::Relaxed);
-            w
-        }
-        w => w,
-    };
-    let mut mapped_until = 0u64;
+    let root = mm::new_user_root();
     for i in 0..phnum {
         let ph = unsafe { img.add((phoff + i * PH_SIZE) as usize) };
         let p_type = unsafe { rd32(ph, 0) };
@@ -169,36 +159,40 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
         }
         let start_page = p_va & !4095;
         let end_page = (p_va + p_memsz + 4095) & !4095;
-        if start_page < window || end_page > window + mm::USER_WINDOW || end_page <= start_page {
-            die("segment outside window");
-        }
         if p_off + p_filesz > m.size {
             die("segment beyond module");
         }
-        if end_page > mapped_until {
-            let from = if start_page > mapped_until {
-                start_page
-            } else {
-                mapped_until
-            };
-            let exec = p_flags & 1 != 0;
-            mm::map_user_at(from, (end_page - from) / 4096, exec);
-            mapped_until = end_page;
-        }
-        let dst = p_va as *mut u8;
-        unsafe { mem::memset(dst as *mut core::ffi::c_void, 0, p_memsz as usize) };
-        if p_filesz > 0 {
-            unsafe {
-                mem::memcpy(
-                    dst as *mut core::ffi::c_void,
-                    img.add(p_off as usize) as *const core::ffi::c_void,
-                    p_filesz as usize,
-                )
-            };
+        let exec = p_flags & 1 != 0;
+        mm::map_user_at_root(root, start_page, (end_page - start_page) / 4096, exec);
+        let hh = mm::hhdm_off();
+        let mut page = start_page;
+        while page < end_page {
+            let phys = mm::translate_at(root, page);
+            let dst = (phys + hh) as *mut u8;
+            unsafe { mem::memset(dst as *mut core::ffi::c_void, 0, 4096) };
+            let fstart = p_va;
+            let fend = p_va + p_filesz;
+            if page + 4096 > fstart && page < fend {
+                let s0 = if fstart > page { (fstart - page) as usize } else { 0 };
+                let s1 = if fend < page + 4096 { (fend - page) as usize } else { 4096 };
+                let src_off = (p_off + (page + s0 as u64 - fstart)) as usize;
+                unsafe {
+                    mem::memcpy(
+                        dst.add(s0) as *mut core::ffi::c_void,
+                        img.add(src_off) as *const core::ffi::c_void,
+                        s1 - s0,
+                    )
+                };
+            }
+            page += 4096;
         }
     }
-    let ustack = mm::alloc_ustack();
-    let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx);
+    let ustack = mm::USER_STACK_BASE;
+    mm::map_user_at_root(root, ustack, mm::USTACK_PAGES, false);
+    if idx == 0 {
+        mm::window_init(root);
+    }
+    let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx, root);
     if idx < MOD_NAMES.len() as u64 {
         crate::registry::register(
             MOD_NAMES[idx as usize],

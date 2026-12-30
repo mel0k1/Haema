@@ -11,7 +11,7 @@ use crate::log;
 
 pub const HEAP_BASE: u64 = 0xffff_c900_0000_0000;
 pub const HEAP_PAGES: u64 = 16384;
-const STACK_BASE: u64 = 0xffff_a800_0000_0000;
+pub const STACK_BASE: u64 = 0xffff_a800_0000_0000;
 
 pub const USER_CODE_BASE: u64 = 0x0000_0000_4000_0000;
 pub const USER_STACK_BASE: u64 = 0x0000_0000_6000_0000;
@@ -21,15 +21,24 @@ pub const USTACK_PAGES: u64 = 16;
 
 static NEXT_STACK: AtomicU64 = AtomicU64::new(STACK_BASE);
 static HHDM: AtomicU64 = AtomicU64::new(0);
-static NEXT_USER_WINDOW: AtomicU64 = AtomicU64::new(USER_CODE_BASE);
-static NEXT_USTACK: AtomicU64 = AtomicU64::new(USER_STACK_BASE);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
+static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
+
+pub const WINDOW_VA: u64 = 0xffff_b000_0000_0000;
+pub const WINDOW_PAGES: usize = 32;
+static WINDOW_FRAMES: spin::Mutex<Option<[u64; WINDOW_PAGES]>> = spin::Mutex::new(None);
+static WINDOW_ROOT: AtomicU64 = AtomicU64::new(0);
 
 pub fn init(info: &Handoff) {
     let mut vm = paging::init(info);
     vm.map_range(
         HEAP_BASE,
         HEAP_PAGES,
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+    );
+    vm.map_range(
+        STACK_BASE,
+        4096,
         PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
     );
     heap::init(HEAP_BASE, HEAP_PAGES * 4096);
@@ -41,16 +50,18 @@ pub fn init(info: &Handoff) {
 pub fn selftest() {
     let mut vm = VM.lock();
     let vm = vm.as_mut().unwrap();
-    let n0 = vm.frames.free_count();
-    let a = vm.frames.alloc();
-    let b = vm.frames.alloc();
-    let c = vm.frames.alloc();
-    let n1 = vm.frames.free_count();
+    let mut frames = paging::FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let n0 = frames.free_count();
+    let a = frames.alloc();
+    let b = frames.alloc();
+    let c = frames.alloc();
+    let n1 = frames.free_count();
     match (a, b, c) {
         (Some(a), Some(b), Some(c)) if a != b && b != c && n1 + 3 == n0 => {
-            vm.frames.free(a);
-            vm.frames.free(b);
-            vm.frames.free(c);
+            frames.free(a);
+            frames.free(b);
+            frames.free(c);
             let n2 = vm.frames.free_count();
             if n2 == n0 {
                 log::puts("mm: frame alloc free ok\n");
@@ -61,12 +72,12 @@ pub fn selftest() {
         _ => log::puts("mm: frame alloc failed\n"),
     }
     log::puts("mm: free frames ");
-    log::dec64(vm.frames.free_count());
+    log::dec64(frames.free_count());
     log::putc(b'\n');
     let mut v = alloc::vec::Vec::new();
     let mut dup = false;
     for _ in 0..2000 {
-        match vm.frames.alloc() {
+        match frames.alloc() {
             Some(f) => {
                 if v.contains(&f) {
                     dup = true;
@@ -85,7 +96,7 @@ pub fn selftest() {
         log::puts("mm: bitmap unique ok\n");
     }
     for f in v.drain(..) {
-        vm.frames.free(f);
+        frames.free(f);
     }
     let before = heap::used();
     log::puts("mm: h1 ");
@@ -153,14 +164,117 @@ pub fn map_user_at(va: u64, pages: u64, exec: bool) {
     VM.lock().as_mut().unwrap().map_range(va, pages, flags);
 }
 
-pub fn reserve_window() -> u64 {
-    NEXT_USER_WINDOW.fetch_add(USER_WINDOW, Ordering::Relaxed)
+pub fn hhdm_off() -> u64 {
+    HH.load(Ordering::Relaxed)
 }
 
-pub fn alloc_ustack() -> u64 {
-    let base = NEXT_USTACK.fetch_add(USTACK_PAGES * 4096, Ordering::Relaxed);
-    map_user_at(base, USTACK_PAGES, false);
-    base
+pub fn new_user_root() -> u64 {
+    paging::new_user_root()
+}
+
+pub fn map_user_at_root(root: u64, va: u64, pages: u64, exec: bool) {
+    paging::map_range_at_user(root, va, pages, exec)
+}
+
+pub fn translate_at(root: u64, va: u64) -> u64 {
+    paging::translate_at(root, va)
+}
+
+pub fn load_root(root: u64) {
+    let prev = CUR_ROOT.swap(root, Ordering::Relaxed);
+    if prev != root {
+        paging::switch_cr3(root);
+    }
+}
+
+pub fn free_user_tree(root: u64) {
+    paging::free_user_tree(root)
+}
+
+pub fn window_init(root: u64) {
+    let mut frames = paging::FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let mut arr = [0u64; WINDOW_PAGES];
+    let mut i = 0usize;
+    while i < WINDOW_PAGES {
+        let f = frames.alloc().expect("window frame");
+        arr[i] = f;
+        paging::map_phys_at_user(root, WINDOW_VA + (i as u64) * 4096, f);
+        i += 1;
+    }
+    *WINDOW_FRAMES.lock() = Some(arr);
+    WINDOW_ROOT.store(root, Ordering::Relaxed);
+}
+
+pub fn window_teardown(root: u64) {
+    if WINDOW_ROOT.load(Ordering::Relaxed) != root {
+        return;
+    }
+    let mut frames = paging::FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let fr = WINDOW_FRAMES.lock();
+    if let Some(arr) = fr.as_ref() {
+        let mut i = 0usize;
+        while i < arr.len() {
+            frames.free(arr[i]);
+            i += 1;
+        }
+    }
+    drop(fr);
+    *WINDOW_FRAMES.lock() = None;
+    WINDOW_ROOT.store(0, Ordering::Relaxed);
+}
+
+pub fn window_put(client: u64, len: u64) {
+    let hh = hhdm_off();
+    let fr = WINDOW_FRAMES.lock();
+    let Some(frames) = fr.as_ref() else {
+        return;
+    };
+    let mut done = 0u64;
+    let mut i = 0usize;
+    while i < WINDOW_PAGES {
+        if done >= len {
+            break;
+        }
+        let left = len - done;
+        let n = if left >= 4096 { 4096 } else { left };
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (client + done) as *const u8,
+                (frames[i] + hh) as *mut u8,
+                n as usize,
+            );
+        }
+        done += n;
+        i += 1;
+    }
+}
+
+pub fn window_get(client: u64, len: u64) {
+    let hh = hhdm_off();
+    let fr = WINDOW_FRAMES.lock();
+    let Some(frames) = fr.as_ref() else {
+        return;
+    };
+    let mut done = 0u64;
+    let mut i = 0usize;
+    while i < WINDOW_PAGES {
+        if done >= len {
+            break;
+        }
+        let left = len - done;
+        let n = if left >= 4096 { 4096 } else { left };
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (frames[i] + hh) as *const u8,
+                (client + done) as *mut u8,
+                n as usize,
+            );
+        }
+        done += n;
+        i += 1;
+    }
 }
 
 pub fn user_range_ok(ptr: u64, len: u64) -> bool {
