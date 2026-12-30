@@ -83,6 +83,7 @@ static mut SNAP_DONE: bool = false;
 static mut SNAP: [u8; 131072] = [0; 131072];
 static mut BACK: [u8; 131072] = [0; 131072];
 static mut TX_LAST_SEEN: bool = false;
+static mut WASM_DIRTY: bool = false;
 
 fn put(out: &mut [u8], pos: &mut usize, b: u8) {
     if *pos < out.len() {
@@ -521,9 +522,10 @@ fn run() -> ! {
                 }
             }
         } else if m[0] == WIRE_IDLE {
-            
+
             unsafe {
-                if WASM_SEEN {
+                if WASM_SEEN && WASM_DIRTY {
+                    WASM_DIRTY = false;
                     snapshot_roundtrip(false);
                 }
             }
@@ -551,11 +553,14 @@ fn run() -> ! {
                         lines_total += n;
                         batches += 1;
                         let added = feed_batch();
-                        if added > 0 && !WASM_SEEN {
-                            WASM_SEEN = true;
-                            klog(b"kjournal: wasm added ");
-                            put_klog_dec(added as u64);
-                            klog(b"\n");
+                        if added > 0 {
+                            WASM_DIRTY = true;
+                            if !WASM_SEEN {
+                                WASM_SEEN = true;
+                                klog(b"kjournal: wasm added ");
+                                put_klog_dec(added as u64);
+                                klog(b"\n");
+                            }
                         }
                         if batches % 50 == 1 {
                             klog(b"kjournal: ");
@@ -587,7 +592,11 @@ fn run() -> ! {
                         put_klog_dec(n);
                         klog(b" records\n");
                         log_last_row();
+                        if n > 0 {
+                            WASM_DIRTY = true;
+                        }
                         if WASM_SEEN {
+                            WASM_DIRTY = false;
                             snapshot_roundtrip(true);
                         }
                     }
