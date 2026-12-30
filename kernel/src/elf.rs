@@ -212,6 +212,8 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
     log::hex64(mm::translate_at(root, entry & !4095));
     log::puts(" stack_t=");
     log::hex64(mm::translate_at(root, ustack));
+    log::puts(" code_t2=");
+    log::hex64(mm::translate_at(root, entry & !4095));
     log::putc(b'\n');
     let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx, root);
     if idx < MOD_NAMES.len() as u64 {
