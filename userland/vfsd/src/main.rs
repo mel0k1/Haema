@@ -673,18 +673,6 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
                         FD_DIROFF[i] = doff;
                         FD_POS[i] = 0;
                         FD_TRUNC[i] = path == b"/var/log/journal.snapshot" && size > 0;
-                        {
-                            let mut db = [0u8; 32];
-                            klog(b"vfsd: openfat ");
-                            klog(&fnm[0..8]);
-                            klog(b" clu=");
-                            let d1 = dec(clu, &mut db);
-                            klog(&db[..d1]);
-                            klog(b" size=");
-                            let d2 = dec(size, &mut db);
-                            klog(&db[..d2]);
-                            klog(b"\n");
-                        }
                         return (fd as u64, 0);
                     }
                 }

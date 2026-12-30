@@ -460,11 +460,6 @@ pub fn read_sectors(buf: &mut [u8], lba: u64, n: u64) -> i64 {
     if !ready() {
         return -1;
     }
-    crate::log::puts_raw("blk: r lba=");
-    crate::log::dec_raw(lba);
-    crate::log::puts_raw(" n=");
-    crate::log::dec_raw(n);
-    crate::log::rawc(b'\n');
     if (n as usize) * 512 > buf.len() {
         return -2;
     }
@@ -490,11 +485,6 @@ pub fn write_sectors(buf: &[u8], lba: u64, n: u64) -> i64 {
     if !ready() {
         return -1;
     }
-    crate::log::puts_raw("blk: w lba=");
-    crate::log::dec_raw(lba);
-    crate::log::puts_raw(" n=");
-    crate::log::dec_raw(n);
-    crate::log::rawc(b'\n');
     let mut done = 0u64;
     while done < n {
         let c = (n - done).min(chunk());
