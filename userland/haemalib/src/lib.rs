@@ -31,6 +31,10 @@ pub const S_REGISTER: u64 = 27;
 pub const S_BLK_WRITE: u64 = 28;
 pub const S_PORT_IN: u64 = 29;
 pub const S_PORT_OUT: u64 = 30;
+pub const S_REG_FETCH: u64 = 31;
+pub const S_REG_PUSH: u64 = 32;
+pub const S_REG_PULL: u64 = 33;
+pub const S_REG_LOAD: u64 = 34;
 
 pub const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 

@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_READ, S_RECV, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_TX, klog, put_dec, sys};
+use haemalib::{S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_READ, S_RECV, S_REG_FETCH, S_REG_LOAD, S_REG_PULL, S_REG_PUSH, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_TX, klog, put_dec, sys};
 
 
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
@@ -371,6 +371,16 @@ fn restore_sandbox() {
         klog(b"kjournal: wasm restored ");
         put_dec(rows as u64);
         klog(b" rows from snapshot\n");
+        let mut rb = [0u8; 4096];
+        let rn = sys(S_REG_PULL, rb.as_mut_ptr() as u64, rb.len() as u64);
+        if rn > 0 {
+            let loaded = sys(S_REG_LOAD, rb.as_mut_ptr() as u64, rn as u64);
+            if loaded > 0 {
+                klog(b"kjournal: registry restored ");
+                put_dec(loaded as u64);
+                klog(b" rows\n");
+            }
+        }
     }
 }
 
@@ -378,8 +388,19 @@ fn restore_sandbox() {
 
 
 fn snapshot_roundtrip(verbose: bool) {
-    
-    
+    unsafe {
+        let mut fb = [0u8; 4096];
+        let fn_len = sys(S_REG_FETCH, fb.as_mut_ptr() as u64, fb.len() as u64);
+        if fn_len > 0 {
+            let pushed = sys(S_REG_PUSH, fb.as_mut_ptr() as u64, fn_len as u64);
+            if pushed > 0 && verbose {
+                klog(b"kjournal: registry saved ");
+                put_dec(pushed as u64);
+                klog(b" rows\n");
+            }
+        }
+    }
+
     let snap = unsafe { &mut SNAP };
     let n = sys(S_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
     if n <= 0 {

@@ -130,7 +130,18 @@ priv fn open_journal_db() -> Result<bsqlite.Database, bsqlite.Error> needs { std
                 "CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL UNIQUE, ts_ns INTEGER NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, message TEXT NOT NULL)",
             )
             match move made {
-                .Ok(_) => Result<bsqlite.Database, bsqlite.Error>.Ok(db)
+                .Ok(_) => {
+                    let made_reg = try db.exec(
+                        "CREATE TABLE IF NOT EXISTS registry(name TEXT NOT NULL UNIQUE, mbox INTEGER NOT NULL, caps INTEGER NOT NULL)",
+                    )
+                    match move made_reg {
+                        .Ok(_) => Result<bsqlite.Database, bsqlite.Error>.Ok(db)
+                        .Err(e) => {
+                            let _ = bsqlite.Database.close(move db)
+                            Result<bsqlite.Database, bsqlite.Error>.Err(e)
+                        }
+                    }
+                }
                 .Err(e) => {
                     let _ = bsqlite.Database.close(move db)
                     Result<bsqlite.Database, bsqlite.Error>.Err(e)
@@ -138,6 +149,151 @@ priv fn open_journal_db() -> Result<bsqlite.Database, bsqlite.Error> needs { std
             }
         }
         .Err(e) => Result<bsqlite.Database, bsqlite.Error>.Err(e)
+    }
+}
+
+priv fn parse_u64(line: [u8], from: u64, to: u64) -> u64 {
+    let v = 0u64
+    let k = from
+    while k < to {
+        if line[k] >= '0' && line[k] <= '9' {
+            v = v * 10u64 + (line[k] - '0').to_u64()
+        }
+        k += 1
+    }
+    v
+}
+
+priv fn reg_row_mounted(mut db: bsqlite.Database, line: [u8]) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let len = line.len()
+    let p1 = len
+    let p2 = len
+    for i in 0..len {
+        if line[i] == '|' {
+            if p1 == len {
+                p1 = i
+            } else if p2 == len {
+                p2 = i
+                break
+            }
+        }
+    }
+    if p1 == len || p2 <= p1 + 1 || len <= p2 + 1 {
+        return 0
+    }
+    let name = std.bytes.to_str(line[0..p1]) ?? ""
+    let params = [
+        bsqlite.OwnedVal.text(name),
+        bsqlite.OwnedVal.Int(parse_u64(line, p1 + 1, p2).to_i64()),
+        bsqlite.OwnedVal.Int(parse_u64(line, p2 + 1, len).to_i64()),
+    ]
+    let _ = db.exec_params(
+        "INSERT OR REPLACE INTO registry(name, mbox, caps) VALUES (?1, ?2, ?3)",
+        params,
+    )?
+    1
+}
+
+priv fn reg_load_mounted(move bytes: Vec<u8>, s: [u8]) -> (i64, Vec<u8>) needs { std.sys.Fs } {
+    restore_db(bytes)
+    let opened = open_journal_db()
+    match move opened {
+        .Ok(db) => {
+            let cleared = try db.exec("DELETE FROM registry")
+            let rows = 0i64
+            let err = 0i64
+            match move cleared {
+                .Ok(_) => {
+                    let start = 0u64
+                    for i in 0..s.len() {
+                        if s[i] == '\n' {
+                            if i > start {
+                                match try reg_row_mounted(mut db, s[start..i]) {
+                                    .Ok(n) => rows += n
+                                    .Err(_) => err += 1
+                                }
+                            }
+                            start = i + 1
+                        }
+                    }
+                    if s.len() > start {
+                        match try reg_row_mounted(mut db, s[start..s.len()]) {
+                            .Ok(n) => rows += n
+                            .Err(_) => err += 1
+                        }
+                    }
+                }
+                .Err(_) => err += 1
+            }
+            let _ = bsqlite.Database.close(move db)
+            (rows, snapshot_db())
+        }
+        .Err(_) => {
+            let neg: i64 = -1
+            (neg, snapshot_db())
+        }
+    }
+}
+
+priv fn reg_dump_mounted(move bytes: Vec<u8>, mut out: [u8]) -> (i64, Vec<u8>) needs { std.sys.Fs } {
+    restore_db(bytes)
+    let opened = open_journal_db()
+    match move opened {
+        .Ok(db) => {
+            let rs = try db.returning(
+                "SELECT name, mbox, caps FROM registry ORDER BY name",
+            )
+            let pos = 0u64
+            match move rs {
+                .Ok(rows) => {
+                    let i = 0u64
+                    while i < rows.rows.len() {
+                        let name: str = match rows.rows[i].vals[0].as_str() {
+                            .Some(v) => v
+                            .None => ""
+                        }
+                        let mbox: u64 = match rows.rows[i].vals[1].as_i64() {
+                            .Some(v) => v.to_u64()
+                            .None => 0
+                        }
+                        let caps: u64 = match rows.rows[i].vals[2].as_i64() {
+                            .Some(v) => v.to_u64()
+                            .None => 0
+                        }
+                        let j = 0u64
+                        while j < name.len() {
+                            if pos < out.len() {
+                                out[pos] = name.byte(j)
+                            }
+                            pos += 1
+                            j += 1
+                        }
+                        if pos < out.len() {
+                            out[pos] = '|'
+                        }
+                        pos += 1
+                        pos = put_u64(mut out, pos, mbox)
+                        if pos < out.len() {
+                            out[pos] = '|'
+                        }
+                        pos += 1
+                        pos = put_u64(mut out, pos, caps)
+                        if pos < out.len() {
+                            out[pos] = '\n'
+                        }
+                        pos += 1
+                        i += 1
+                    }
+                }
+                .Err(_) => ()
+            }
+            let _ = bsqlite.Database.close(move db)
+            (pos.to_i64(), snapshot_db())
+        }
+        .Err(_) => {
+            let neg: i64 = -1
+            (neg, snapshot_db())
+        }
     }
 }
 
@@ -486,6 +642,26 @@ pub fn journal_load(handle: u64, s: [u8]) -> i64 {
     let bytes = take_at(handle)
     let (n, next) = provide { std.sys.MemFs } {
         load_mounted(move bytes, s)
+    }
+    put_at(handle, move next)
+    n
+}
+
+@export("journal_reg_load")
+pub fn journal_reg_load(handle: u64, s: [u8]) -> i64 {
+    let bytes = take_at(handle)
+    let (n, next) = provide { std.sys.MemFs } {
+        reg_load_mounted(move bytes, s)
+    }
+    put_at(handle, move next)
+    n
+}
+
+@export("journal_reg_dump")
+pub fn journal_reg_dump(handle: u64, mut out: [u8]) -> i64 {
+    let bytes = take_at(handle)
+    let (n, next) = provide { std.sys.MemFs } {
+        reg_dump_mounted(move bytes, mut out)
     }
     put_at(handle, move next)
     n

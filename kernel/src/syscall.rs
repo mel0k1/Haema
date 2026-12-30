@@ -37,6 +37,10 @@ pub const S_REGISTER: u64 = 27;
 pub const S_BLK_WRITE: u64 = 28;
 pub const S_PORT_IN: u64 = 29;
 pub const S_PORT_OUT: u64 = 30;
+pub const S_REG_FETCH: u64 = 31;
+pub const S_REG_PUSH: u64 = 32;
+pub const S_REG_PULL: u64 = 33;
+pub const S_REG_LOAD: u64 = 34;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -467,6 +471,87 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else {
                 unsafe { out8(a1 as u16, a2 as u8) };
                 0
+            }
+        }
+        S_REG_FETCH => {
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a1 == 0 || a2 == 0 || a2 > 4096 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = [0u8; 4096];
+                let n = crate::registry::snapshot_rows(&mut buf);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    let n = (n as u64).min(a2) as usize;
+                    let p = a1 as *mut u8;
+                    unsafe {
+                        for i in 0..n {
+                            core::ptr::write(p.add(i), buf[i]);
+                        }
+                    }
+                    n as u64
+                }
+            }
+        }
+        S_REG_PUSH => {
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a1 == 0 || a2 == 0 || a2 > 4096 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let p = a1 as *const u8;
+                let mut bytes = alloc::vec::Vec::with_capacity(a2 as usize);
+                unsafe {
+                    for i in 0..a2 as usize {
+                        bytes.push(core::ptr::read(p.add(i)));
+                    }
+                }
+                let r = crate::wasm::reg_push(&bytes);
+                if r < 0 {
+                    neg(E_IO)
+                } else {
+                    r as u64
+                }
+            }
+        }
+        S_REG_PULL => {
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a1 == 0 || a2 == 0 || a2 > 4096 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let mut buf = [0u8; 4096];
+                let n = crate::wasm::reg_pull(&mut buf);
+                if n < 0 {
+                    neg(E_IO)
+                } else {
+                    let n = (n as usize).min(a2 as usize);
+                    let p = a1 as *mut u8;
+                    unsafe {
+                        for i in 0..n {
+                            core::ptr::write(p.add(i), buf[i]);
+                        }
+                    }
+                    n as u64
+                }
+            }
+        }
+        S_REG_LOAD => {
+            if sched::current_caps() & CAP_KLOG == 0 {
+                neg(E_PERM)
+            } else if a1 == 0 || a2 == 0 || a2 > 4096 || !mm::user_range_ok(a1, a2) {
+                neg(E_INVAL)
+            } else {
+                let p = a1 as *const u8;
+                let mut bytes = alloc::vec::Vec::with_capacity(a2 as usize);
+                unsafe {
+                    for i in 0..a2 as usize {
+                        bytes.push(core::ptr::read(p.add(i)));
+                    }
+                }
+                crate::registry::load_rows(&bytes) as u64
             }
         }
         _ => neg(E_INVAL),

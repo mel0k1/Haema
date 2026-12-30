@@ -22,6 +22,8 @@ enum Abi {
         dump: TypedFunc<(u32, u32), i64>,
         load: TypedFunc<(u32, u32), i64>,
         last: TypedFunc<(u32, u32), i64>,
+        reg_load: Option<TypedFunc<(u32, u32), i64>>,
+        reg_dump: Option<TypedFunc<(u32, u32), i64>>,
     },
     Handle {
         handle: u64,
@@ -30,6 +32,8 @@ enum Abi {
         dump: TypedFunc<(u64, u32, u32), i64>,
         load: TypedFunc<(u64, u32, u32), i64>,
         last: TypedFunc<(u64, u32, u32), i64>,
+        reg_load: Option<TypedFunc<(u64, u32, u32), i64>>,
+        reg_dump: Option<TypedFunc<(u64, u32, u32), i64>>,
     },
 }
 
@@ -155,7 +159,15 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
                 return;
             }
         };
-        Abi::Handle { handle, feed, rows, dump, load, last }
+        let reg_load = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_reg_load") {
+            Ok(f) => Some(f),
+            Err(_) => None,
+        };
+        let reg_dump = match instance.get_typed_func::<(u64, u32, u32), i64>(&store, "journal_reg_dump") {
+            Ok(f) => Some(f),
+            Err(_) => None,
+        };
+        Abi::Handle { handle, feed, rows, dump, load, last, reg_load, reg_dump }
     } else {
         let feed = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_feed") {
             Ok(f) => f,
@@ -192,7 +204,15 @@ pub fn init(count: u64, module_bytes: Option<Vec<u8>>) {
                 return;
             }
         };
-        Abi::Plain { feed, rows, dump, load, last }
+        let reg_load = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_reg_load") {
+            Ok(f) => Some(f),
+            Err(_) => None,
+        };
+        let reg_dump = match instance.get_typed_func::<(u32, u32), i64>(&store, "journal_reg_dump") {
+            Ok(f) => Some(f),
+            Err(_) => None,
+        };
+        Abi::Plain { feed, rows, dump, load, last, reg_load, reg_dump }
     };
     *SANDBOX.lock() = Some(Sandbox { store, memory, scratch_off, abi });
     READY.store(true, Ordering::Relaxed);
@@ -358,6 +378,81 @@ pub fn last_msg(buf: &mut [u8]) -> i64 {
         }
     }
     -3
+}
+
+
+
+pub fn reg_push(bytes: &[u8]) -> i64 {
+    for _ in 0..3 {
+        let r = reg_push_once(bytes);
+        if r != -3 {
+            return r;
+        }
+    }
+    -3
+}
+
+fn reg_push_once(bytes: &[u8]) -> i64 {
+    if !READY.load(Ordering::Relaxed) {
+        return -1;
+    }
+    let mut sb = SANDBOX.lock();
+    let Some(sb) = sb.as_mut() else {
+        return -1;
+    };
+    let off = sb.scratch_off;
+    if sb.memory.write(&mut sb.store, off as usize, bytes).is_err() {
+        return -3;
+    }
+    match &sb.abi {
+        Abi::Plain { reg_load: Some(f), .. } => f.call(&mut sb.store, (off, bytes.len() as u32)).unwrap_or(-4),
+        Abi::Plain { reg_load: None, .. } => -1,
+        Abi::Handle { handle, reg_load: Some(f), .. } => {
+            f.call(&mut sb.store, (*handle, off, bytes.len() as u32)).unwrap_or(-4)
+        }
+        Abi::Handle { reg_load: None, .. } => -1,
+    }
+}
+
+
+pub fn reg_pull(buf: &mut [u8]) -> i64 {
+    for _ in 0..3 {
+        let r = reg_pull_once(buf);
+        if r != -3 {
+            return r;
+        }
+    }
+    -3
+}
+
+fn reg_pull_once(buf: &mut [u8]) -> i64 {
+    if !READY.load(Ordering::Relaxed) {
+        return -1;
+    }
+    let mut sb = SANDBOX.lock();
+    let Some(sb) = sb.as_mut() else {
+        return -1;
+    };
+    let off = sb.scratch_off;
+    let n: i64 = match &sb.abi {
+        Abi::Plain { reg_dump: Some(f), .. } => f.call(&mut sb.store, (off, buf.len() as u32)).unwrap_or(-4),
+        Abi::Plain { reg_dump: None, .. } => -1,
+        Abi::Handle { handle, reg_dump: Some(f), .. } => {
+            f.call(&mut sb.store, (*handle, off, buf.len() as u32)).unwrap_or(-4)
+        }
+        Abi::Handle { reg_dump: None, .. } => -1,
+    };
+    if n < 0 {
+        return -4;
+    }
+    let n = n as usize;
+    if n > buf.len() {
+        return -5;
+    }
+    if sb.memory.read(&sb.store, off as usize, &mut buf[..n]).is_err() {
+        return -6;
+    }
+    n as i64
 }
 
 fn last_msg_once(buf: &mut [u8]) -> i64 {

@@ -114,6 +114,7 @@ jobs:
           grep -q "serves files from fat32" serial1.log || true
           grep -q "ring 3 syscall ok" serial1.log || true
           grep -q "port grant enforced" serial1.log
+          grep -q "registry saved" serial1.log
           grep -q "log file open" serial1.log
           grep -q "lines into /var/log/klog.jsonl" serial1.log
           grep -q "wasm snapshot" serial1.log || true
@@ -157,6 +158,7 @@ jobs:
           timeout 300 make run > serial2.log || true
           cat serial2.log
           grep -q "kjournal: wasm last: app|app=hello" serial2.log || true
+          grep -q "registry restored" serial2.log
           python3 scripts/mkfat.py --read build/disk.img 16384 /ETC/MOTD > motd2.bin
           grep -q "vfsd serves files from fat32" motd2.bin
           python3 scripts/mkfat.py --read build/disk.img 16384 /KLOGJSON > klog2.jsonl
