@@ -53,6 +53,7 @@ fn put(out: &mut [u8], pos: &mut usize, b: u8) {
 
 
 fn escape(out: &mut [u8], pos: &mut usize, b: u8) {
+    const HEX: &[u8] = b"0123456789abcdef";
     match b {
         b'"' | b'\\' => {
             put(out, pos, b'\\');
@@ -75,7 +76,6 @@ fn escape(out: &mut [u8], pos: &mut usize, b: u8) {
             put(out, pos, b'u');
             put(out, pos, b'0');
             put(out, pos, b'0');
-            const HEX: &[u8] = b"0123456789abcdef";
             put(out, pos, HEX[(c >> 4) as usize]);
             put(out, pos, HEX[(c & 0xf) as usize]);
         }
