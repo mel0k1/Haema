@@ -18,6 +18,7 @@ export const grants: [_]grant = [
         grant { base = 0x60, length = 1, holder = owner::kernel },
         grant { base = 0x64, length = 1, holder = owner::kernel },
         grant { base = 0xa0, length = 2, holder = owner::kernel },
+        grant { base = 0x80, length = 1, holder = owner::reserved },
 ];
 
 export fn owner_of(port: u16) (owner | void) = {

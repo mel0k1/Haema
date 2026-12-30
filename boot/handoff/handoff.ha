@@ -11,6 +11,8 @@ export type info = struct {
 	memmap_len: u64,
 	modules_ptr: uintptr,
 	modules_len: u64,
+	grants_ptr: uintptr,
+	grants_len: u64,
 };
 
 @symbol("haema_main") fn haema_main(h: *info) never;

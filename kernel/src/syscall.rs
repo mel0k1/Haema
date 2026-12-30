@@ -35,6 +35,8 @@ pub const S_BLK_READ: u64 = 25;
 pub const S_NET_PING: u64 = 26;
 pub const S_REGISTER: u64 = 27;
 pub const S_BLK_WRITE: u64 = 28;
+pub const S_PORT_IN: u64 = 29;
+pub const S_PORT_OUT: u64 = 30;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -43,6 +45,7 @@ pub const CAP_VFS: u64 = 1 << 0;
 pub const CAP_KLOG: u64 = 1 << 1;
 pub const CAP_IPC: u64 = 1 << 2;
 pub const CAP_NET: u64 = 1 << 3;
+pub const CAP_IO: u64 = 1 << 4;
 
 pub const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 
@@ -57,6 +60,13 @@ const IO_MAX: u64 = 131072;
 
 fn neg(e: u64) -> u64 {
     e.wrapping_neg()
+}
+
+unsafe extern "C" {
+    #[link_name = "arch.in8"]
+    fn in8(port: u16) -> u8;
+    #[link_name = "arch.out8"]
+    fn out8(port: u16, val: u8);
 }
 
 #[unsafe(no_mangle)]
@@ -438,6 +448,25 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     }
                     n as u64
                 }
+            }
+        }
+        S_PORT_IN => {
+            if sched::current_caps() & CAP_IO == 0 {
+                neg(E_PERM)
+            } else if !crate::handoff::port_for_user(a1 as u16) {
+                neg(E_PERM)
+            } else {
+                unsafe { in8(a1 as u16) as u64 }
+            }
+        }
+        S_PORT_OUT => {
+            if sched::current_caps() & CAP_IO == 0 {
+                neg(E_PERM)
+            } else if !crate::handoff::port_for_user(a1 as u16) {
+                neg(E_PERM)
+            } else {
+                unsafe { out8(a1 as u16, a2 as u8) };
+                0
             }
         }
         _ => neg(E_INVAL),

@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{S_CLOSE, S_OPEN, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, exit, klog, pack64, sys};
+use haemalib::{S_CLOSE, S_OPEN, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, exit, klog, pack64, sys};
 
 fn send_record_tx() {
     let payload = b"event=boot-ok\napp=hello\n";
@@ -82,6 +82,18 @@ fn run() -> ! {
         i += 1;
     }
     sys(S_CLOSE, c as u64, 0, 0);
+    let g = sys(S_PORT_IN, 0x80, 0, 0);
+    if g < 0 {
+        klog(b"hello: port 0x80 denied\n");
+        exit(4);
+    }
+    sys(S_PORT_OUT, 0x80, 0x42, 0);
+    let leak = sys(S_PORT_IN, 0x3f8, 0, 0);
+    if leak >= 0 {
+        klog(b"hello: com1 grant leaked\n");
+        exit(5);
+    }
+    klog(b"hello: port grant enforced\n");
     send_record_tx();
     exit(0);
 }

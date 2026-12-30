@@ -72,7 +72,7 @@ pub fn spawn_all() {
         halt();
     }
     let vfsd = spawn_image(0, CAP_IPC | CAP_KLOG | CAP_VFS);
-    let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG);
+    let hello = spawn_image(1, CAP_IPC | CAP_VFS | CAP_KLOG | syscall::CAP_IO);
     let klogd = if n > 2 { spawn_image(2, CAP_KLOG | CAP_IPC) } else { 0 };
     let kjournal = if n > 3 { spawn_image(3, CAP_IPC | CAP_VFS | CAP_KLOG) } else { 0 };
     if n > 5 {

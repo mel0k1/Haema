@@ -164,6 +164,8 @@ export fn collect() handoff::info = {
                 memmap_len = mm.entry_count,
                 modules_ptr = &mod_table: uintptr,
                 modules_len = nmods,
+                grants_ptr = &arch::grants: uintptr,
+                grants_len = len(arch::grants): u64,
         };
         return info;
 };

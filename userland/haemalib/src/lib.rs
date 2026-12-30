@@ -29,6 +29,8 @@ pub const S_BLK_READ: u64 = 25;
 pub const S_NET_PING: u64 = 26;
 pub const S_REGISTER: u64 = 27;
 pub const S_BLK_WRITE: u64 = 28;
+pub const S_PORT_IN: u64 = 29;
+pub const S_PORT_OUT: u64 = 30;
 
 pub const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 

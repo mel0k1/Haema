@@ -13,6 +13,8 @@ pub struct Handoff {
     memmap_len: u64,
     modules_ptr: u64,
     modules_len: u64,
+    grants_ptr: u64,
+    grants_len: u64,
 }
 
 #[repr(C)]
@@ -30,16 +32,29 @@ pub struct ModuleInfo {
     pub size: u64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PortGrant {
+    pub base: u16,
+    pub length: u16,
+    pub holder: u32,
+}
+
 pub const MEMMAP_USABLE: u64 = 0;
+pub const HOLDER_RESERVED: u32 = 2;
 
 const MEMMAP_CAP: usize = 64;
 const MODULES_CAP: usize = 16;
+const GRANTS_CAP: usize = 32;
 
 static mut MEMMAP_SNAP: [MemmapEntry; MEMMAP_CAP] =
     [MemmapEntry { base: 0, length: 0, kind: 0 }; MEMMAP_CAP];
 static mut MODULES_SNAP: [ModuleInfo; MODULES_CAP] = [ModuleInfo { addr: 0, size: 0 }; MODULES_CAP];
+static mut GRANTS_SNAP: [PortGrant; GRANTS_CAP] =
+    [PortGrant { base: 0, length: 0, holder: 0 }; GRANTS_CAP];
 static MEMMAP_SNAP_LEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static MODULES_SNAP_LEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static GRANTS_SNAP_LEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 pub fn snapshot(h: &Handoff) {
     unsafe {
@@ -56,7 +71,26 @@ pub fn snapshot(h: &Handoff) {
                 core::ptr::read((h.modules_ptr as *const ModuleInfo).add(i));
         }
         MODULES_SNAP_LEN.store(md_len as u64, core::sync::atomic::Ordering::Relaxed);
+        let gr_len = (h.grants_len as usize).min(GRANTS_CAP);
+        for i in 0..gr_len {
+            GRANTS_SNAP[i] =
+                core::ptr::read((h.grants_ptr as *const PortGrant).add(i));
+        }
+        GRANTS_SNAP_LEN.store(gr_len as u64, core::sync::atomic::Ordering::Relaxed);
     }
+}
+
+pub fn port_for_user(port: u16) -> bool {
+    let n = GRANTS_SNAP_LEN.load(core::sync::atomic::Ordering::Relaxed) as usize;
+    unsafe {
+        for i in 0..n {
+            let g = core::ptr::read(core::ptr::addr_of!(GRANTS_SNAP[i]));
+            if port >= g.base && port < g.base.wrapping_add(g.length) {
+                return g.holder == HOLDER_RESERVED;
+            }
+        }
+    }
+    false
 }
 
 pub fn memmap_snap_len() -> u64 {
