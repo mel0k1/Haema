@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::Ordering;
 
 use crate::ipc::{self, Message};
 use crate::net;
@@ -54,17 +54,6 @@ const E_IO: u64 = 6;
 const KLOG_MAX: u64 = 4096;
 const PATH_MAX: u64 = 256;
 const IO_MAX: u64 = 131072;
-
-static VFS_MBOX: AtomicU64 = AtomicU64::new(0);
-static JOURNAL_MBOX: AtomicU64 = AtomicU64::new(0);
-
-pub fn set_vfs_box(id: u64) {
-    VFS_MBOX.store(id, Ordering::Relaxed);
-}
-
-pub fn set_journal_box(id: u64) {
-    JOURNAL_MBOX.store(id, Ordering::Relaxed);
-}
 
 fn neg(e: u64) -> u64 {
     e.wrapping_neg()
@@ -460,10 +449,9 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
 
 fn vfs_roundtrip(op: u64, a: u64, b: u64, c: u64) -> u64 {
     let mbox = sched::current_mbox();
-    let vfs = VFS_MBOX.load(Ordering::Relaxed);
-    if vfs == 0 {
+    let Some((vfs, _)) = crate::registry::lookup(b"vfsd") else {
         return neg(E_IO);
-    }
+    };
     let req = Message {
         words: [op, a, b, c, mbox | ipc::REPLY_TAG],
     };

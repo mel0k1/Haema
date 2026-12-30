@@ -82,8 +82,6 @@ pub fn spawn_all() {
         spawn_image(6, CAP_IPC | CAP_KLOG | CAP_NET);
     }
 
-    syscall::set_vfs_box(sched::task_mbox(vfsd));
-    syscall::set_journal_box(sched::task_mbox(kjournal));
     log::puts("elf: vfsd task ");
     log::dec64(vfsd);
     log::puts(" hello task ");
