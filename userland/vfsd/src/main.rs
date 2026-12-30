@@ -782,7 +782,7 @@ fn run() -> ! {
         let nn = dec(m[0], &mut nb);
         klog(&nb[..nn]);
         klog(b" to=");
-        let nn = dec(m[4] & !REPLY_TAG, &mut nb);
+        let nn = dec(m[4] & !(1u64 << 63), &mut nb);
         klog(&nb[..nn]);
         klog(b" val=");
         let nn = dec(val, &mut nb);
