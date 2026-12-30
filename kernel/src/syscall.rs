@@ -101,7 +101,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 neg(E_INVAL)
             } else {
                 unsafe {
-                    core::ptr::copy_nonoverlapping(a1 as *const u8, PATH_BOUNCE.as_mut_ptr(), a2 as usize);
+                    core::ptr::copy_nonoverlapping(a1 as *const u8, &raw mut PATH_BOUNCE as *mut u8, a2 as usize);
                 }
                 let bp = &raw const PATH_BOUNCE as u64;
                 vfs_roundtrip(1, bp, a2, 0)
@@ -118,7 +118,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 if n > 0 {
                     let take = n.min(a3) as usize;
                     unsafe {
-                        core::ptr::copy_nonoverlapping(BOUNCE.as_ptr(), a2 as *mut u8, take);
+                        core::ptr::copy_nonoverlapping(&raw const BOUNCE as *const u8, a2 as *mut u8, take);
                     }
                     take as u64
                 } else {
@@ -133,7 +133,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 neg(E_INVAL)
             } else {
                 unsafe {
-                    core::ptr::copy_nonoverlapping(a2 as *const u8, BOUNCE.as_mut_ptr(), a3 as usize);
+                    core::ptr::copy_nonoverlapping(a2 as *const u8, &raw mut BOUNCE as *mut u8, a3 as usize);
                 }
                 let bp = &raw const BOUNCE as u64;
                 vfs_roundtrip(3, a1, bp, a3)
