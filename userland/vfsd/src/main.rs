@@ -69,6 +69,8 @@ const JFILE_LBA: u64 = 16494;
 const SFILE_LBA: u64 = 17494;
 const JFILE_MAGIC: u64 = 0x484d_4c4a_3130_3031;
 const SFILE_MAGIC: u64 = 0x484d_4c53_3130_3031;
+const JFILE_SECTORS: u64 = 1000;
+const SFILE_SECTORS: u64 = 1000;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_GEN: [u64; MAX_FD] = [0; MAX_FD];
