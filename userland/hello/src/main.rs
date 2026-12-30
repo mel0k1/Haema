@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, exit, klog, pack64, sys};
+use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, dec, exit, klog, pack64, sys};
 
 fn send_record_tx() {
     let payload = b"event=boot-ok\napp=hello\n";
@@ -49,7 +49,11 @@ fn run() -> ! {
     let mut buf = [0u8; 256];
     let h = sys(S_OPEN, b"/etc/motd".as_ptr() as u64, 9, 0);
     if h < 0 {
-        klog(b"hello: open motd failed\n");
+        let mut nb = [0u8; 20];
+        let nn = dec((0i64 - h) as u64, &mut nb);
+        klog(b"hello: open motd err ");
+        klog(&nb[..nn]);
+        klog(b"\n");
         exit(1);
     }
     let n = sys(S_READ, h as u64, buf.as_mut_ptr() as u64, 200);

@@ -255,6 +255,13 @@ pub fn window_put(client: u64, len: u64) {
         done += n;
         i += 1;
     }
+    let mut w = 0u64;
+    for k in 0..8 {
+        w |= (unsafe { core::ptr::read((frames[0] + hh + k) as *const u8) } as u64) << (k * 8);
+    }
+    log::puts("win0=");
+    log::hex64(w);
+    log::putc(b'\n');
 }
 
 pub fn window_get(client: u64, len: u64) {
