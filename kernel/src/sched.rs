@@ -501,8 +501,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
     {
         let mut s = SCHED.lock();
         let cur = s.current;
-        let (mod_idx, caps, t_mbox) = {
-            let root_slot;
+        let (mod_idx, caps, t_mbox, root_in) = {
             {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
@@ -538,6 +537,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         crate::ipc::destroy(t_mbox);
         s.tasks[i] = None;
         queued = (mod_idx, caps);
+        dead_root = root_in;
     }
     if queued.0 != NO_MOD && (queued.0 as usize) < 8 {
         let c = RESTART_COUNT[queued.0 as usize].fetch_add(1, Ordering::Relaxed);
