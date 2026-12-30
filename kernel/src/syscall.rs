@@ -64,8 +64,8 @@ const KLOG_MAX: u64 = 4096;
 const PATH_MAX: u64 = 256;
 const IO_MAX: u64 = 131072;
 
-static mut BOUNCE: [u8; IO_MAX] = [0; IO_MAX];
-static mut PATH_BOUNCE: [u8; PATH_MAX] = [0; PATH_MAX];
+static mut BOUNCE: [u8; IO_MAX as usize] = [0; IO_MAX as usize];
+static mut PATH_BOUNCE: [u8; PATH_MAX as usize] = [0; PATH_MAX as usize];
 
 fn neg(e: u64) -> u64 {
     e.wrapping_neg()
@@ -116,11 +116,11 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 let bp = &raw const BOUNCE as u64;
                 let n = vfs_roundtrip(2, a1, bp, a3);
                 if n > 0 {
-                    let n = n.min(a3) as usize;
+                    let take = n.min(a3) as usize;
                     unsafe {
-                        core::ptr::copy_nonoverlapping(BOUNCE.as_ptr(), a2 as *mut u8, n);
+                        core::ptr::copy_nonoverlapping(BOUNCE.as_ptr(), a2 as *mut u8, take);
                     }
-                    n
+                    take as u64
                 } else {
                     n
                 }
