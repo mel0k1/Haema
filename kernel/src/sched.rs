@@ -494,7 +494,8 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
                 Some(t) => {
-                    let mut msg: [u8; 64] = [0; 64];
+                    let cr2 = x86_64::registers::control::Cr2::read().map(|a| a.as_u64()).unwrap_or(0);
+                    let mut msg: [u8; 96] = [0; 96];
                     let mut mp = 0usize;
                     for ch in b"supervisor: task " {
                         msg[mp] = *ch;
@@ -506,6 +507,11 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
                         mp += 1;
                     }
                     mp += put_dec_buf(vector, &mut msg[mp..]);
+                    for ch in b" cr2=" {
+                        msg[mp] = *ch;
+                        mp += 1;
+                    }
+                    mp += put_dec_buf(cr2, &mut msg[mp..]);
                     msg[mp] = b'\n';
                     mp += 1;
                     log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
