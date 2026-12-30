@@ -497,10 +497,13 @@ pub fn put_dec_buf(v: u64, buf: &mut [u8]) -> usize {
 
 pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
     let queued;
+    let mut dead_root: u64 = 0;
     {
         let mut s = SCHED.lock();
         let cur = s.current;
-        let (mod_idx, caps, t_mbox, dead_root) = {
+        let (mod_idx, caps, t_mbox) = {
+            let root_slot;
+            {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
                 Some(t) => {
