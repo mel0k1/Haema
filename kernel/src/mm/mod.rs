@@ -62,7 +62,7 @@ pub fn selftest() {
             frames.free(a);
             frames.free(b);
             frames.free(c);
-            let n2 = vm.frames.free_count();
+            let n2 = frames.free_count();
             if n2 == n0 {
                 log::puts("mm: frame alloc free ok\n");
             } else {
@@ -165,7 +165,7 @@ pub fn map_user_at(va: u64, pages: u64, exec: bool) {
 }
 
 pub fn hhdm_off() -> u64 {
-    HH.load(Ordering::Relaxed)
+    paging::HH.load(Ordering::Relaxed)
 }
 
 pub fn new_user_root() -> u64 {

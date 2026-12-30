@@ -446,6 +446,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         let mut s = SCHED.lock();
         let cur = s.current;
         let t_mbox = s.get(cur).mbox;
+        let dead_root = s.get(cur).root;
         {
             let t = s.get(cur);
             t.state = DEAD;
