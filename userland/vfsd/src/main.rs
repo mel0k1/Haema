@@ -81,6 +81,7 @@ static mut FD_DIRLBA: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_DIROFF: [usize; MAX_FD] = [0; MAX_FD];
 static mut FD_BASE: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_MAGIC: [u64; MAX_FD] = [0; MAX_FD];
+static mut FLUSHED: usize = 0;
 
 const FAT_BUF_CAP: usize = 512 * 128;
 static mut FAT_BUF: [u8; FAT_BUF_CAP] = [0; FAT_BUF_CAP];
@@ -673,7 +674,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             let magic = FD_MAGIC[i];
             let want = m[3] as usize;
             let nsect = ((want + 511) / 512) as u64;
-            if nsect + 1 > FD_DIROFF[i] {
+            if nsect as usize + 1 > FD_DIROFF[i] {
                 return (0, E_IO);
             }
             core::ptr::write_bytes(FS_SEC.as_mut_ptr(), 0, 512);
