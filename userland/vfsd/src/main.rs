@@ -24,8 +24,9 @@ const KIND_FILE: u64 = 2;
 const KIND_APPEND: u64 = 3;
 const KIND_SNAP: u64 = 4;
 const KIND_FAT: u64 = 5;
-const KIND_FATW: u64 = 6;
-const LOG_CAP: usize = 65536;
+const KIND_LINJ: u64 = 7;
+const KIND_LINS: u64 = 8;
+const LOG_CAP: usize = 511488;
 const SNAP_CAP: usize = 131072;
 
 struct RamFile {
@@ -64,6 +65,10 @@ const PERSIST_CAP: usize = 262144;
 static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
 
 const TREE_MAGIC: u64 = 0x4854_5245_3100_0000;
+const JFILE_LBA: u64 = 16494;
+const SFILE_LBA: u64 = 17494;
+const JFILE_MAGIC: u64 = 0x484d_4c4a_3130_3031;
+const SFILE_MAGIC: u64 = 0x484d_4c53_3130_3031;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_GEN: [u64; MAX_FD] = [0; MAX_FD];
@@ -74,7 +79,8 @@ static mut FD_CLUSTER: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_FSIZE: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_DIRLBA: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_DIROFF: [usize; MAX_FD] = [0; MAX_FD];
-static mut FD_TRUNC: [bool; MAX_FD] = [false; MAX_FD];
+static mut FD_BASE: [u64; MAX_FD] = [0; MAX_FD];
+static mut FD_MAGIC: [u64; MAX_FD] = [0; MAX_FD];
 
 const FAT_BUF_CAP: usize = 512 * 128;
 static mut FAT_BUF: [u8; FAT_BUF_CAP] = [0; FAT_BUF_CAP];
@@ -85,7 +91,6 @@ static mut FS_CLU_SEC: u64 = 0;
 static mut FS_DATA_LBA: u64 = 0;
 static mut FS_READY: bool = false;
 static mut FS_FATSZ: u64 = 0;
-static mut FS_SCAN_HINT: u64 = 2;
 
 
 
@@ -279,262 +284,6 @@ fn blk_write(lba: u64, n: u64, buf: *const u8) -> bool {
     sys(S_BLK_WRITE, lba, buf as u64, n) == (n * 512) as i64
 }
 
-fn fat_sync_fat() -> bool {
-    unsafe {
-        let reserved = FS_DATA_LBA - FS_LBA - 2 * FS_FATSZ;
-        let fat_lba = FS_LBA + reserved;
-        let chunk = 32u64;
-        let mut off = 0u64;
-        while off < FS_FATSZ {
-            let n = if FS_FATSZ - off < chunk { FS_FATSZ - off } else { chunk };
-            if !blk_write(fat_lba + off, n, FAT_BUF.as_ptr().add((off * 512) as usize)) {
-                return false;
-            }
-            if !blk_write(fat_lba + FS_FATSZ + off, n, FAT_BUF.as_ptr().add((off * 512) as usize)) {
-                return false;
-            }
-            off += n;
-        }
-        true
-    }
-}
-
-fn fat_free(c: u64) {
-    unsafe {
-        let off = (c as usize) * 4;
-        FAT_BUF[off] = 0;
-        FAT_BUF[off + 1] = 0;
-        FAT_BUF[off + 2] = 0;
-        FAT_BUF[off + 3] = 0;
-    }
-}
-
-fn fat_alloc() -> u64 {
-    unsafe {
-        let max_clu = (FS_FATSZ * 512 / 4) as u64;
-        let mut c = FS_SCAN_HINT;
-        for _ in 0..max_clu {
-            if c < 2 || c >= max_clu {
-                c = 2;
-            }
-            let off = (c as usize) * 4;
-            let e = FAT_BUF[off] as u64
-                | ((FAT_BUF[off + 1] as u64) << 8)
-                | ((FAT_BUF[off + 2] as u64) << 16)
-                | ((FAT_BUF[off + 3] as u64) << 24);
-            if e == 0 {
-                FAT_BUF[off] = 0xff;
-                FAT_BUF[off + 1] = 0xff;
-                FAT_BUF[off + 2] = 0xff;
-                FAT_BUF[off + 3] = 0x0f;
-                FS_SCAN_HINT = c + 1;
-                unsafe {
-                    static mut ATRACE: u64 = 0;
-                    if ATRACE < 80 {
-                        ATRACE += 1;
-                        let mut db = [0u8; 32];
-                        klog(b"vfsd: alloc ");
-                        let d1 = dec(c, &mut db);
-                        klog(&db[..d1]);
-                        klog(b"\n");
-                    }
-                }
-                return c;
-            }
-            c += 1;
-        }
-        0
-    }
-}
-
-fn fat_lookup_ext(dir: u64, want: &[u8; 11]) -> Option<(u64, u64, u64, usize)> {
-    unsafe {
-        let mut c = dir;
-        loop {
-            if c < 2 || fat_next(c) == 0 {
-                return None;
-            }
-            if !fat_read_cluster(c) {
-                return None;
-            }
-            let mut e = 0usize;
-            while e < (FS_CLU_SEC * 512) as usize {
-                let b0 = FS_CLU[e];
-                if b0 == 0 {
-                    return None;
-                }
-                if b0 == 0xe5 || FS_CLU[e + 11] & 0x08 != 0 {
-                    e += 32;
-                    continue;
-                }
-                let mut eq = true;
-                for k in 0..11 {
-                    if FS_CLU[e + k] != want[k] {
-                        eq = false;
-                        break;
-                    }
-                }
-                if eq {
-                    let clu = FS_CLU[e + 26] as u64
-                        | ((FS_CLU[e + 27] as u64) << 8)
-                        | ((FS_CLU[e + 20] as u64) << 16)
-                        | ((FS_CLU[e + 21] as u64) << 24);
-                    let size = FS_CLU[e + 28] as u64
-                        | ((FS_CLU[e + 29] as u64) << 8)
-                        | ((FS_CLU[e + 30] as u64) << 16)
-                        | ((FS_CLU[e + 31] as u64) << 24);
-                    if clu < 2 {
-                        return None;
-                    }
-                    let dir_lba = FS_DATA_LBA + (c - 2) * FS_CLU_SEC + (e / 512) as u64;                    return Some((clu, size, dir_lba, e % 512));
-                }
-                e += 32;
-            }
-            c = fat_next(c);
-            if c >= 0x0ffffff8 {
-                return None;
-            }
-        }
-    }
-}
-
-fn fat_dir_find_slot(dir: u64) -> Option<(u64, u64, usize)> {
-    unsafe {
-        let mut c = dir;
-        loop {
-            if c < 2 || fat_next(c) == 0 {
-                return None;
-            }
-            if !fat_read_cluster(c) {
-                return None;
-            }
-            let mut e = 0usize;
-            while e < (FS_CLU_SEC * 512) as usize {
-                let b0 = FS_CLU[e];
-                if b0 == 0 || b0 == 0xe5 {
-                    let dir_lba = FS_DATA_LBA + (c - 2) * FS_CLU_SEC + (e / 512) as u64;
-                    return Some((dir_lba, c, e % 512));
-                }
-                e += 32;
-            }
-            c = fat_next(c);
-            if c >= 0x0ffffff8 {
-                return None;
-            }
-        }
-    }
-}
-
-fn fat_set_size(dir_lba: u64, off: usize, size: u64) -> bool {
-    unsafe {
-        if !blk_read(dir_lba, 1, FS_SEC.as_mut_ptr()) {
-            return false;
-        }
-        FS_SEC[off + 28] = size as u8;
-        FS_SEC[off + 29] = (size >> 8) as u8;
-        FS_SEC[off + 30] = (size >> 16) as u8;
-        FS_SEC[off + 31] = (size >> 24) as u8;
-        blk_write(dir_lba, 1, FS_SEC.as_ptr())
-    }
-}
-
-static mut WTRACE: u64 = 0;
-
-fn fat_write_cluster(c: u64) -> bool {
-    unsafe {
-        if WTRACE < 150 {
-            WTRACE += 1;
-            let mut db = [0u8; 32];
-            klog(b"vfsd: wclu ");
-            let d1 = dec(c, &mut db);
-            klog(&db[..d1]);
-            klog(b"\n");
-        }
-    }
-    unsafe { blk_write(FS_DATA_LBA + (c - 2) * FS_CLU_SEC, FS_CLU_SEC, FS_CLU.as_ptr()) }
-}
-
-fn fat_extend(last: u64) -> u64 {
-    let nc = fat_alloc();
-    if nc == 0 {
-        return 0;
-    }
-    unsafe {
-        let off = (last as usize) * 4;
-        FAT_BUF[off] = nc as u8;
-        FAT_BUF[off + 1] = (nc >> 8) as u8;
-        FAT_BUF[off + 2] = (nc >> 16) as u8;
-        FAT_BUF[off + 3] = (nc >> 24) as u8;
-    }
-    if !fat_sync_fat() {
-        return 0;
-    }
-    nc
-}
-
-fn fat_truncate(head: u64, dir_lba: u64, off: usize) -> bool {
-    unsafe {
-        let mut c = fat_next(head);
-        let mut freed = 0u64;
-        while c >= 2 && c < 0x0ffffff8 {
-            let nx = fat_next(c);
-            fat_free(c);
-            freed += 1;
-            c = nx;
-        }
-        static mut TTRACE: u64 = 0;
-        if TTRACE < 30 {
-            TTRACE += 1;
-            let mut db = [0u8; 32];
-            klog(b"vfsd: trun head=");
-            let d1 = dec(head, &mut db);
-            klog(&db[..d1]);
-            klog(b" freed=");
-            let d2 = dec(freed, &mut db);
-            klog(&db[..d2]);
-            klog(b"\n");
-        }
-        let offh = (head as usize) * 4;
-        FAT_BUF[offh] = 0xff;
-        FAT_BUF[offh + 1] = 0xff;
-        FAT_BUF[offh + 2] = 0xff;
-        FAT_BUF[offh + 3] = 0x0f;
-        fat_sync_fat() && fat_set_size(dir_lba, off, 0)
-    }
-}
-
-fn fat_create(dir: u64, name: &[u8; 11]) -> Option<(u64, u64, u64, usize)> {
-    let (dir_lba, _dc, off) = fat_dir_find_slot(dir)?;
-    let clu = fat_alloc();
-    if clu == 0 {
-        return None;
-    }
-    unsafe {
-        if !blk_read(dir_lba, 1, FS_SEC.as_mut_ptr()) {
-            return None;
-        }
-        let mut nm = [0u8; 11];
-        nm.copy_from_slice(name);
-        FS_SEC[off..off + 11].copy_from_slice(&nm);
-        FS_SEC[off + 11] = 0x20;
-        for k in 12..26 {
-            FS_SEC[off + k] = 0;
-        }
-        FS_SEC[off + 26] = clu as u8;
-        FS_SEC[off + 27] = (clu >> 8) as u8;
-        FS_SEC[off + 20] = 0;
-        FS_SEC[off + 21] = 0;
-        FS_SEC[off + 28] = 0;
-        FS_SEC[off + 29] = 0;
-        FS_SEC[off + 30] = 0;
-        FS_SEC[off + 31] = 0;
-        if !blk_write(dir_lba, 1, FS_SEC.as_ptr()) {
-            return None;
-        }
-    }
-    Some((clu, 0, dir_lba, off))
-}
-
 fn fat_lookup(dir: u64, want: &[u8; 11]) -> Option<(u64, u64)> {
     unsafe {
         let mut c = dir;
@@ -675,7 +424,8 @@ fn free_fd(fd: i64) {
         FD_FSIZE[slot] = 0;
         FD_DIRLBA[slot] = 0;
         FD_DIROFF[slot] = 0;
-        FD_TRUNC[slot] = false;
+        FD_BASE[slot] = 0;
+        FD_MAGIC[slot] = 0;
     }
 }
 
@@ -708,41 +458,48 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
         }
     }
     let path = &pbuf[..plen];
-    let fat_wr: Option<&[u8; 11]> = if path == b"/var/log/klog.jsonl" {
-        Some(b"KLOGJSON   ")
+    let lin: Option<(u64, u64, u64)> = if path == b"/var/log/klog.jsonl" {
+        Some((JFILE_LBA, JFILE_MAGIC, KIND_LINJ))
     } else if path == b"/var/log/journal.snapshot" {
-        Some(b"JRNLSNAP   ")
+        Some((SFILE_LBA, SFILE_MAGIC, KIND_LINS))
     } else {
         None
     };
-    if let Some(fnm) = fat_wr {
+    if let Some((base, magic, kind)) = lin {
         unsafe {
-            if FS_READY {
-                let found = fat_lookup_ext(FS_ROOT, fnm);
-                let (clu, size, dlba, doff) = match found {
-                    Some(f) => f,
-                    None => match fat_create(FS_ROOT, fnm) {
-                        Some(f) => f,
-                        None => (0, 0, 0, 0),
-                    },
-                };
-                if clu >= 2 {
-                    let fd = alloc_fd();
-                    if fd >= 0 {
-                        let i = fd_slot(fd);
-                        FD_KIND[i] = KIND_FATW;
-                        FD_CLUSTER[i] = clu;
-                        FD_FSIZE[i] = size;
-                        FD_DIRLBA[i] = dlba;
-                        FD_DIROFF[i] = doff;
-                        FD_POS[i] = 0;
-                        FD_TRUNC[i] = path == b"/var/log/journal.snapshot" && size > 0;
-                        return (fd as u64, 0);
+            let fd = alloc_fd();
+            if fd < 0 {
+                return (0, E_BADF);
+            }
+            let i = fd_slot(fd);
+            FD_KIND[i] = kind;
+            FD_BASE[i] = base;
+            FD_MAGIC[i] = magic;
+            FD_CLUSTER[i] = 0;
+            FD_FSIZE[i] = 0;
+            FD_POS[i] = 0;
+            if kind == KIND_LINJ {
+                let mut got = 0usize;
+                if blk_read(base, 1, FS_SEC.as_mut_ptr()) {
+                    if get_u64(&FS_SEC, 0) == JFILE_MAGIC {
+                        let size = (get_u64(&FS_SEC, 8) as usize).min(LOG_CAP);
+                        let mut sec = 0usize;
+                        while sec * 512 < size {
+                            if !blk_read(base + 1 + sec as u64, 1, LOG_BUF.as_mut_ptr().add(sec * 512)) {
+                                break;
+                            }
+                            sec += 1;
+                        }
+                        got = if size < sec * 512 { size } else { sec * 512 };
                     }
                 }
+                LOG_LEN = got;
+                FLUSHED = got;
             }
+            return (fd as u64, 0);
         }
     }
+
     if let Some((clu, size)) = fat_open(path) {
         let fd = alloc_fd();
         if fd < 0 {
@@ -787,43 +544,48 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
         return (0, E_BADF);
     }
     unsafe {
-        if FD_KIND[i] == KIND_FAT || FD_KIND[i] == KIND_FATW {
-            let pos = FD_POS[i] as u64;
-            if pos >= FD_FSIZE[i] {
-                return (0, 0);
+        if FD_KIND[i] == KIND_LINJ {
+            let start = FD_POS[i] as u64;
+            let left = (LOG_LEN as u64).saturating_sub(start);
+            let n = if m[3] < left { m[3] } else { left };
+            let mut j = 0u64;
+            while j < n {
+                core::ptr::write((m[2] + j) as *mut u8, LOG_BUF[(start + j) as usize]);
+                j += 1;
             }
-            let clu_sec_bytes = FS_CLU_SEC * 512;
-            let idx = pos / clu_sec_bytes;
-            let mut c = FD_CLUSTER[i];
-            let mut step = 0u64;
-            while step < idx {
-                c = fat_next(c);
-                if c < 2 || c >= 0x0ffffff8 {
-                    return (0, E_IO);
-                }
-                step += 1;
-            }
-            if !fat_read_cluster(c) {
+            FD_POS[i] += n as usize;
+            return (n, 0);
+        }
+        if FD_KIND[i] == KIND_LINS {
+            let base = FD_BASE[i];
+            if !blk_read(base, 1, FS_SEC.as_mut_ptr()) {
                 return (0, E_IO);
             }
-            let off = (pos % clu_sec_bytes) as usize;
-            let room = (clu_sec_bytes as usize) - off;
-            let want = (m[3] as usize)
-                .min(FD_FSIZE[i] as usize - pos as usize)
-                .min(room);
-            let mut n = 0usize;
-            while n < want {
-                let b = FS_CLU[off + n];
-                unsafe {
-                    core::ptr::write((m[2] + n as u64) as *mut u8, b);
-                }
-                n += 1;
+            if get_u64(&FS_SEC, 0) != FD_MAGIC[i] {
+                return (0, 0);
             }
-            FD_POS[i] += n;
-            return (n as u64, 0);
-        }
-        if FD_KIND[i] == KIND_CONSOLE {
-            return (0, 0);
+            let size = get_u64(&FS_SEC, 8) as usize;
+            let pos = FD_POS[i];
+            if pos >= size {
+                return (0, 0);
+            }
+            let want = (m[3] as usize).min(size - pos);
+            let mut got = 0usize;
+            while got < want {
+                let sec = (pos + got) / 512;
+                let off = (pos + got) % 512;
+                if !blk_read(base + 1 + sec as u64, 1, FS_SEC.as_mut_ptr()) {
+                    break;
+                }
+                let mut chunk = 512 - off;
+                if chunk > want - got {
+                    chunk = want - got;
+                }
+                core::ptr::copy_nonoverlapping(FS_SEC.as_ptr().add(off), (m[2] + got as u64) as *mut u8, chunk);
+                got += chunk;
+            }
+            FD_POS[i] += got;
+            return (got as u64, 0);
         }
         if FD_KIND[i] == KIND_APPEND {
             let start = FD_POS[i];
@@ -856,64 +618,91 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
     }
 }
 
+fn flush_lin(base: u64, magic: u64) {
+    unsafe {
+        let full = LOG_LEN / 512;
+        let mut sec = (FLUSHED / 512) as u64;
+        while sec < full as u64 {
+            if !blk_write(base + 1 + sec, 1, LOG_BUF.as_ptr().add((sec as usize) * 512)) {
+                return;
+            }
+            sec += 1;
+        }
+        let tail = LOG_LEN % 512;
+        if tail > 0 {
+            if !blk_read(base + 1 + full as u64, 1, FS_SEC.as_mut_ptr()) {
+                return;
+            }
+            core::ptr::copy_nonoverlapping(LOG_BUF.as_ptr().add(full * 512), FS_SEC.as_mut_ptr(), tail);
+            if !blk_write(base + 1 + full as u64, 1, FS_SEC.as_ptr()) {
+                return;
+            }
+        }
+        FLUSHED = LOG_LEN;
+        core::ptr::write_bytes(FS_SEC.as_mut_ptr(), 0, 512);
+        put_u64(&mut FS_SEC, 0, magic);
+        put_u64(&mut FS_SEC, 8, LOG_LEN as u64);
+        let _ = blk_write(base, 1, FS_SEC.as_ptr());
+    }
+}
+
 fn handle_write(m: &[u64; 5]) -> (u64, u64) {
     let i = fd_slot(m[1] as i64);
     if i >= MAX_FD {
         return (0, E_BADF);
     }
     unsafe {
-        if FD_KIND[i] == KIND_FATW {
-            if FD_TRUNC[i] && FD_FSIZE[i] > 0 {
-                fat_truncate(FD_CLUSTER[i], FD_DIRLBA[i], FD_DIROFF[i]);
-                FD_FSIZE[i] = 0;
-            }
-            FD_TRUNC[i] = false;
+        if FD_KIND[i] == KIND_LINJ {
+            let base = FD_BASE[i];
+            let magic = FD_MAGIC[i];
             let want = m[3] as usize;
-            let mut written = 0usize;
-            while written < want {
-                let pos = FD_FSIZE[i] as usize;
-                let clu_bytes = (FS_CLU_SEC * 512) as usize;
-                let idx = (pos / clu_bytes) as u64;
-                let mut c = FD_CLUSTER[i];
-                let mut step = 0u64;
-                while step < idx {
-                    let nx = fat_next(c);
-                    if nx < 2 || nx >= 0x0ffffff8 {
-                        let ext = fat_extend(c);
-                        if ext == 0 {
-                            return (written as u64, E_IO);
-                        }
-                        c = ext;
-                        step += 1;
-                        continue;
-                    }
-                    c = nx;
-                    step += 1;
+            let mut k = 0usize;
+            while k < want {
+                if LOG_LEN < LOG_CAP {
+                    LOG_BUF[LOG_LEN] = core::ptr::read((m[2] + k as u64) as *const u8);
+                    LOG_LEN += 1;
                 }
-                let off = (pos % clu_bytes) as usize;
-                if !fat_read_cluster(c) {
-                    return (written as u64, E_IO);
-                }
-                let room = clu_bytes - off;
-                let take = want - written;
-                let span = if take < room { take } else { room };
-                if off + span > clu_bytes {
-                    return (written as u64, E_IO);
-                }
-                unsafe {
-                    let dst = FS_CLU.as_mut_ptr().add(off);
-                    core::ptr::copy_nonoverlapping((m[2] + written as u64) as *const u8, dst, span);
-                }
-                if !fat_write_cluster(c) {
-                    return (written as u64, E_IO);
-                }
-                FD_FSIZE[i] += span as u64;
-                written += span;
+                k += 1;
             }
-            if !fat_set_size(FD_DIRLBA[i], FD_DIROFF[i], FD_FSIZE[i]) {
-                return (written as u64, E_IO);
+            flush_lin(base, magic);
+            FD_POS[i] = LOG_LEN;
+            return (want as u64, 0);
+        }
+        if FD_KIND[i] == KIND_LINS {
+            let base = FD_BASE[i];
+            let magic = FD_MAGIC[i];
+            let want = m[3] as usize;
+            let nsect = ((want + 511) / 512) as u64;
+            if nsect + 1 > FD_DIROFF[i] {
+                return (0, E_IO);
             }
-            return (written as u64, 0);
+            core::ptr::write_bytes(FS_SEC.as_mut_ptr(), 0, 512);
+            put_u64(&mut FS_SEC, 0, magic);
+            if !blk_write(base, 1, FS_SEC.as_ptr()) {
+                return (0, E_IO);
+            }
+            let mut sec = 0u64;
+            while sec < nsect {
+                let off = (sec * 512) as usize;
+                let left = want - off;
+                let take = if left >= 512 { 512 } else { left };
+                core::ptr::copy_nonoverlapping((m[2] + off as u64) as *const u8, FS_SEC.as_mut_ptr(), take);
+                if take < 512 {
+                    core::ptr::write_bytes(FS_SEC.as_mut_ptr().add(take), 0, 512 - take);
+                }
+                if !blk_write(base + 1 + sec, 1, FS_SEC.as_ptr()) {
+                    return (0, E_IO);
+                }
+                sec += 1;
+            }
+            core::ptr::write_bytes(FS_SEC.as_mut_ptr(), 0, 512);
+            put_u64(&mut FS_SEC, 0, magic);
+            put_u64(&mut FS_SEC, 8, want as u64);
+            if !blk_write(base, 1, FS_SEC.as_ptr()) {
+                return (0, E_IO);
+            }
+            FD_FSIZE[i] = want as u64;
+            return (want as u64, 0);
         }
         if FD_KIND[i] == KIND_APPEND {
             let start_len = LOG_LEN;

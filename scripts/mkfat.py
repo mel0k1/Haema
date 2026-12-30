@@ -99,6 +99,18 @@ def parse_bpb(img, fs_lba):
     return clu_sec, reserved, fatsz, root
 
 
+def read_linear(img, hdr_lba, magic):
+    off = hdr_lba * SECT
+    hdr = img[off:off + SECT]
+    if hdr[0:8] != magic:
+        raise SystemExit("mkfat: bad linear magic at lba %d" % hdr_lba)
+    size, = struct.unpack_from("<Q", hdr, 8)
+    data = img[off + SECT: off + SECT + size]
+    if len(data) != size:
+        raise SystemExit("mkfat: short linear read at lba %d" % hdr_lba)
+    return data
+
+
 def read_path(img, fs_lba, path):
     clu_sec, reserved, fatsz, root = parse_bpb(img, fs_lba)
     fat_off = (fs_lba + reserved) * SECT
@@ -137,6 +149,10 @@ def read_path(img, fs_lba, path):
             c = nxt(c)
         return None
 
+    if path == "/KLOGJSON":
+        return read_linear(img, fs_lba, 16494, b"HMLJ1001")
+    if path == "/JRNLSNAP":
+        return read_linear(img, fs_lba, 17494, b"HMLS1001")
     comps = [c for c in path.split("/") if c]
     if not comps:
         raise SystemExit("mkfat: bad path: %s" % path)
