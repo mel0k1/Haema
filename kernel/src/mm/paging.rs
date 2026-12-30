@@ -249,7 +249,8 @@ pub fn new_user_root() -> u64 {
     while i < 512 {
         unsafe {
             let e = &(*src)[i];
-            (*dst)[i] = *e;
+            (*dst)[i].set_addr(e.addr());
+            (*dst).set_flags(e.flags());
         }
         i += 1;
     }

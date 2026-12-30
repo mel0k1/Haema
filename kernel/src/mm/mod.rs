@@ -132,7 +132,8 @@ pub fn hhdm() -> u64 {
 }
 
 pub fn alloc_frame() -> Option<u64> {
-    VM.lock().as_mut().unwrap().frames.alloc()
+    let mut frames = paging::FRAMES.lock();
+    frames.as_mut().expect("frames").alloc()
 }
 
 pub fn translate_va(va: u64) -> u64 {
