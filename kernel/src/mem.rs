@@ -1,18 +1,19 @@
 use core::ffi::c_void;
 
 use crate::log;
-use crate::syscall;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     let d = dest as u64;
     if d >= 0x4000_0000 && d < 0x6800_0000 {
-        log::puts("ucopy dst=0x");
+        log::puts("ucopy task=");
+        log::dec64(crate::sched::current_id());
+        log::puts(" sys=");
+        log::dec64(crate::sched::current_sysnum());
+        log::puts(" dst=0x");
         log::hex64(d);
         log::puts(" n=");
         log::dec64(n as u64);
-        log::puts(" sysc=");
-        log::dec64(syscall::LAST_SYSCALL.load(core::sync::atomic::Ordering::Relaxed));
         log::putc(b'\n');
     }
     unsafe {

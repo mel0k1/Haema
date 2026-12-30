@@ -31,6 +31,7 @@ pub struct Task {
     pub mbox: u64,
     pub caps: u64,
     pub sysc: bool,
+    pub sysnum: u64,
     pub mod_idx: u64,
     pub root: u64,
     pub pending: [crate::ipc::Message; PENDING_CAP],
@@ -146,6 +147,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
         mbox,
         caps,
         sysc: false,
+        sysnum: 0,
         mod_idx: mod_idx,
         root,
         pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
@@ -410,6 +412,24 @@ pub fn mark_syscall(on: bool) {
     let mut s = SCHED.lock();
     let cur = s.current;
     s.get(cur).sysc = on;
+}
+
+pub fn set_sysnum(num: u64) {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    s.get(cur).sysnum = num;
+}
+
+pub fn current_sysnum() -> u64 {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    if cur == 0 {
+        return 0;
+    }
+    match s.tasks[(cur - 1) as usize].as_ref() {
+        Some(t) => t.sysnum,
+        None => 0,
+    }
 }
 
 fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {

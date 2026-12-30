@@ -91,6 +91,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
     let a1 = unsafe { *frame.add(10) };
     let a2 = unsafe { *frame.add(11) };
     let a3 = unsafe { *frame.add(12) };
+    sched::set_sysnum(num);
     LAST_SYSCALL.store(num, core::sync::atomic::Ordering::Relaxed);
     LAST_A1.store(a1, core::sync::atomic::Ordering::Relaxed);
     LAST_A2.store(a2, core::sync::atomic::Ordering::Relaxed);
