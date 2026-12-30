@@ -396,6 +396,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
     let next = {
         let mut s = SCHED.lock();
         let cur = s.current;
+        let t_mbox = s.get(cur).mbox;
         {
             let t = s.get(cur);
             t.state = DEAD;
@@ -404,6 +405,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         let i = (cur - 1) as usize;
         s.wait_mbox[i] = 0;
         s.tasks[i] = None;
+        crate::ipc::destroy(t_mbox);
         match s.pop() {
             Some(nid) => {
                 QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
