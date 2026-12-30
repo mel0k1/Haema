@@ -144,6 +144,7 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
     }
     let root = mm::new_user_root();
     log::puts("elf: root ok\n");
+    let mut mapped_until = 0u64;
     for i in 0..phnum {
         let ph = unsafe { img.add((phoff + i * PH_SIZE) as usize) };
         let p_type = unsafe { rd32(ph, 0) };
@@ -164,19 +165,15 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
             die("segment beyond module");
         }
         let exec = p_flags & 1 != 0;
-        log::puts("elf: seg va=");
-        log::hex64(p_va);
-        log::puts(" flags=");
-        log::hex64(p_flags as u64);
-        log::puts(" exec=");
-        if exec {
-            log::putc(b'1');
-        } else {
-            log::putc(b'0');
+        if end_page > mapped_until {
+            let from = if start_page > mapped_until {
+                start_page
+            } else {
+                mapped_until
+            };
+            mm::map_user_at_root(root, from, (end_page - from) / 4096, exec);
+            mapped_until = end_page;
         }
-        log::putc(b'\n');
-        log::puts("elf: map seg\n");
-        mm::map_user_at_root(root, start_page, (end_page - start_page) / 4096, exec);
         log::puts("elf: map seg ok\n");
         let hh = mm::hhdm_off();
         let mut page = start_page;
