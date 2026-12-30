@@ -26,8 +26,18 @@ static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
 
 pub const WINDOW_VA: u64 = 0xffff_b000_0000_0000;
 pub const WINDOW_PAGES: usize = 32;
+pub const WINDOW_RUN_PAGES: u64 = 4;
+pub const WINDOW_RUN_BYTES: u64 = WINDOW_RUN_PAGES * 4096;
+pub const WINDOW_RUNS: u64 = WINDOW_PAGES as u64 / WINDOW_RUN_PAGES;
 static WINDOW_FRAMES: spin::Mutex<Option<[u64; WINDOW_PAGES]>> = spin::Mutex::new(None);
 static WINDOW_ROOT: AtomicU64 = AtomicU64::new(0);
+
+pub fn window_run_for(mbox: u64) -> u64 {
+    if mbox == 0 {
+        return 0;
+    }
+    ((mbox - 1) % WINDOW_RUNS) * WINDOW_RUN_BYTES
+}
 
 pub fn init(info: &Handoff) {
     let mut vm = paging::init(info);
@@ -231,14 +241,14 @@ pub fn window_teardown(root: u64) {
     WINDOW_ROOT.store(0, Ordering::Relaxed);
 }
 
-pub fn window_put(client: u64, len: u64) {
+pub fn window_put(client: u64, len: u64, off: u64) {
     let hh = hhdm_off();
     let fr = WINDOW_FRAMES.lock();
     let Some(frames) = fr.as_ref() else {
         return;
     };
     let mut done = 0u64;
-    let mut i = 0usize;
+    let mut i = (off / 4096) as usize;
     while i < WINDOW_PAGES {
         if done >= len {
             break;
@@ -255,23 +265,16 @@ pub fn window_put(client: u64, len: u64) {
         done += n;
         i += 1;
     }
-    let mut w = 0u64;
-    for k in 0..8 {
-        w |= (unsafe { core::ptr::read((frames[0] + hh + k) as *const u8) } as u64) << (k * 8);
-    }
-    log::puts("win0=");
-    log::hex64(w);
-    log::putc(b'\n');
 }
 
-pub fn window_get(client: u64, len: u64) {
+pub fn window_get(client: u64, len: u64, off: u64) {
     let hh = hhdm_off();
     let fr = WINDOW_FRAMES.lock();
     let Some(frames) = fr.as_ref() else {
         return;
     };
     let mut done = 0u64;
-    let mut i = 0usize;
+    let mut i = (off / 4096) as usize;
     while i < WINDOW_PAGES {
         if done >= len {
             break;

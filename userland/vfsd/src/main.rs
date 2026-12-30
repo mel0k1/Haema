@@ -523,9 +523,6 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
         }
         return (fd as u64, 0);
     }
-    klog(b"vfsd: fat miss path=");
-    klog(path);
-    klog(b"\n");
     match path_at(m[1], m[2]) {
         None => (0, E_NOENT),
         Some(idx) => {
