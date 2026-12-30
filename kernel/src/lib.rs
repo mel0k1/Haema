@@ -72,6 +72,17 @@ pub extern "C" fn haema_fault(frame: *mut u64, has_err: u32) -> ! {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn haema_fault_info() {
+    log::puts("fault task=");
+    log::dec64(sched::current_id());
+    log::puts(" mod=");
+    log::dec64(sched::current_mod());
+    log::puts(" sysc=");
+    log::dec64(syscall::LAST_SYSCALL.load(core::sync::atomic::Ordering::Relaxed));
+    log::putc(b'\n');
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn haema_main(h: *const Handoff) -> ! {
     let info = unsafe { Handoff::read(h) };
     log::puts("Haema kernel online\n");

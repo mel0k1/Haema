@@ -100,6 +100,22 @@ pub fn task_count() -> u64 {
     s.tasks.len() as u64
 }
 
+pub fn current_id() -> u64 {
+    SCHED.lock().current
+}
+
+pub fn current_mod() -> u64 {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    if cur == 0 {
+        return u64::MAX;
+    }
+    match s.tasks[(cur - 1) as usize].as_ref() {
+        Some(t) => t.mod_idx,
+        None => u64::MAX,
+    }
+}
+
 fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64, mod_idx: u64, root: u64) -> u64 {
     let mut s = SCHED.lock();
     let mut i = None;

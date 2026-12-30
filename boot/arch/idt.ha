@@ -49,7 +49,10 @@ export fn init_idt() void = {
         lidt(&idt);
 };
 
+@symbol("haema_fault_info") fn haema_fault_info() void;
+
 fn fault(vector: u64, cr2: u64, rip: u64, err: u64) never = {
+        haema_fault_info();
         puts("cpu fault 0x");
         puthex(vector);
         puts(" err 0x");
