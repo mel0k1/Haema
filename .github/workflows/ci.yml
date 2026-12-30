@@ -132,6 +132,12 @@ jobs:
           grep -q "10.0.2.2:" serial1.log
           dd if=build/disk.img bs=512 skip=16416 count=2 2>/dev/null | od -A d -t x1 | head -16
           dd if=build/disk.img bs=512 skip=16478 count=8 2>/dev/null | od -A d -t x1 | head -40
+          jrnlsnap_entries=$(dd if=build/disk.img bs=512 skip=16478 count=8 2>/dev/null | od -A d -t x1 | grep -c "4a 52 4e 4c 53 4e 41 50 20 20 20 20 00 00 00 00" || true)
+          echo "JRNLSNAP dir entries: $jrnlsnap_entries"
+          test "$jrnlsnap_entries" = 1
+          klogjson_entries=$(dd if=build/disk.img bs=512 skip=16478 count=8 2>/dev/null | od -A d -t x1 | grep -c "4b 4c 4f 47 4a 53 4f 4e 20 20 20 20 00 00 00 00" || true)
+          echo "KLOGJSON dir entries: $klogjson_entries"
+          test "$klogjson_entries" = 1
           python3 scripts/mkfat.py --read build/disk.img 16384 /ETC/MOTD > motd.bin || true
           grep -q "vfsd serves files from fat32" motd.bin
           python3 scripts/mkfat.py --read build/disk.img 16384 /KLOGJSON > klog.jsonl
