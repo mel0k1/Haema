@@ -47,17 +47,17 @@ impl Mailbox {
 pub struct Ipc {
     boxes: [Mailbox; MAX_BOXES],
     used: [bool; MAX_BOXES],
-    gen: [u32; MAX_BOXES],
+    epoch: [u32; MAX_BOXES],
 }
 
 static IPC: spin::Mutex<Ipc> = spin::Mutex::new(Ipc {
     boxes: [Mailbox::EMPTY; MAX_BOXES],
     used: [false; MAX_BOXES],
-    gen: [0; MAX_BOXES],
+    epoch: [0; MAX_BOXES],
 });
 
-fn handle_of(k: usize, gen: u32) -> u64 {
-    ((gen as u64) << 32) | ((k + 1) as u64)
+fn handle_of(k: usize, epoch: u32) -> u64 {
+    ((epoch as u64) << 32) | ((k + 1) as u64)
 }
 
 fn decode(id: u64) -> Option<usize> {
@@ -69,7 +69,7 @@ fn decode(id: u64) -> Option<usize> {
 }
 
 fn open_slot(ipc: &Ipc, id: u64, k: usize) -> bool {
-    ipc.used[k] && ipc.gen[k] == (id >> 32) as u32
+    ipc.used[k] && ipc.epoch[k] == (id >> 32) as u32
 }
 
 pub fn create() -> u64 {
@@ -79,7 +79,7 @@ pub fn create() -> u64 {
             ipc.used[k] = true;
             ipc.boxes[k].head = 0;
             ipc.boxes[k].tail = 0;
-            return handle_of(k, ipc.gen[k]);
+            return handle_of(k, ipc.epoch[k]);
         }
     }
     0
@@ -94,7 +94,7 @@ pub fn destroy(id: u64) {
         return;
     }
     ipc.used[k] = false;
-    ipc.gen[k] = ipc.gen[k].wrapping_add(1);
+    ipc.epoch[k] = ipc.epoch[k].wrapping_add(1);
     ipc.boxes[k].head = 0;
     ipc.boxes[k].tail = 0;
 }
