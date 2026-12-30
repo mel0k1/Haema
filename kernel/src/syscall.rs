@@ -64,8 +64,6 @@ const KLOG_MAX: u64 = 4096;
 const PATH_MAX: u64 = 256;
 const IO_MAX: u64 = 131072;
 
-static mut BOUNCE: [u8; IO_MAX as usize] = [0; IO_MAX as usize];
-static mut PATH_BOUNCE: [u8; PATH_MAX as usize] = [0; PATH_MAX as usize];
 
 fn neg(e: u64) -> u64 {
     e.wrapping_neg()
@@ -100,11 +98,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a1, a2) || a2 == 0 || a2 > PATH_MAX {
                 neg(E_INVAL)
             } else {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(a1 as *const u8, &raw mut PATH_BOUNCE as *mut u8, a2 as usize);
-                }
-                let bp = &raw const PATH_BOUNCE as u64;
-                vfs_roundtrip(1, bp, a2, 0)
+                vfs_roundtrip(1, a1, a2, 0)
             }
         }
         S_READ => {
@@ -113,17 +107,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a2, a3) || a3 > IO_MAX {
                 neg(E_INVAL)
             } else {
-                let bp = &raw const BOUNCE as u64;
-                let n = vfs_roundtrip(2, a1, bp, a3);
-                if n > 0 {
-                    let take = n.min(a3) as usize;
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(&raw const BOUNCE as *const u8, a2 as *mut u8, take);
-                    }
-                    take as u64
-                } else {
-                    n
-                }
+                vfs_roundtrip(2, a1, a2, a3)
             }
         }
         S_WRITE => {
@@ -132,11 +116,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if !mm::user_range_ok(a2, a3) || a3 > IO_MAX {
                 neg(E_INVAL)
             } else {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(a2 as *const u8, &raw mut BOUNCE as *mut u8, a3 as usize);
-                }
-                let bp = &raw const BOUNCE as u64;
-                vfs_roundtrip(3, a1, bp, a3)
+                vfs_roundtrip(3, a1, a2, a3)
             }
         }
         S_CLOSE => {
