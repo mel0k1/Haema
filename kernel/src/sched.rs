@@ -502,7 +502,6 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         let mut s = SCHED.lock();
         let cur = s.current;
         let (mod_idx, caps, t_mbox, root_in) = {
-            {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
                 Some(t) => {
