@@ -243,15 +243,13 @@ pub fn new_user_root() -> u64 {
     let l4 = frames.alloc().expect("user root frame");
     unsafe { core::ptr::write_bytes((l4 + hh) as *mut PageTable, 0, 1) };
     let kroot = KERNEL_ROOT.load(Ordering::Relaxed);
-    let src = (kroot + hh) as *const PageTable;
-    let dst = (l4 + hh) as *mut PageTable;
+    let src = unsafe { &*((kroot + hh) as *const PageTable) };
+    let dst = unsafe { &mut *((l4 + hh) as *mut PageTable) };
     let mut i = 256usize;
     while i < 512 {
-        unsafe {
-            let e = &(*src)[i];
-            let entry = &mut (*dst)[i];
-            entry.set_addr(e.addr(), e.flags());
-        }
+        let e = &src[i];
+        let entry = &mut dst[i];
+        entry.set_addr(e.addr(), e.flags());
         i += 1;
     }
     l4
@@ -325,32 +323,32 @@ pub fn free_user_tree(root: u64) {
     let hh = HH.load(Ordering::Relaxed);
     let mut frames = FRAMES.lock();
     let frames = frames.as_mut().expect("frames");
-    let l4 = (root + hh) as *mut PageTable;
+    let l4 = unsafe { &mut *((root + hh) as *mut PageTable) };
     let mut i4 = 0usize;
     while i4 < 256 {
-        let e4 = unsafe { &(*l4)[i4] };
+        let e4 = &l4[i4];
         if e4.flags().contains(PageTableFlags::PRESENT) {
             let l3p = e4.addr().as_u64();
-            let l3 = (l3p + hh) as *mut PageTable;
+            let l3 = unsafe { &mut *((l3p + hh) as *mut PageTable) };
             let mut i3 = 0usize;
             while i3 < 512 {
-                let e3 = unsafe { &(*l3)[i3] };
+                let e3 = &l3[i3];
                 if e3.flags().contains(PageTableFlags::PRESENT)
                     && !e3.flags().contains(PageTableFlags::HUGE_PAGE)
                 {
                     let l2p = e3.addr().as_u64();
-                    let l2 = (l2p + hh) as *mut PageTable;
+                    let l2 = unsafe { &mut *((l2p + hh) as *mut PageTable) };
                     let mut i2 = 0usize;
                     while i2 < 512 {
-                        let e2 = unsafe { &(*l2)[i2] };
+                        let e2 = &l2[i2];
                         if e2.flags().contains(PageTableFlags::PRESENT)
                             && !e2.flags().contains(PageTableFlags::HUGE_PAGE)
                         {
                             let l1p = e2.addr().as_u64();
-                            let l1 = (l1p + hh) as *mut PageTable;
+                            let l1 = unsafe { &mut *((l1p + hh) as *mut PageTable) };
                             let mut i1 = 0usize;
                             while i1 < 512 {
-                                let e1 = unsafe { &(*l1)[i1] };
+                                let e1 = &l1[i1];
                                 if e1.flags().contains(PageTableFlags::PRESENT) {
                                     frames.free(e1.addr().as_u64());
                                 }
