@@ -328,6 +328,17 @@ fn fat_alloc() -> u64 {
                 FAT_BUF[off + 2] = 0xff;
                 FAT_BUF[off + 3] = 0x0f;
                 FS_SCAN_HINT = c + 1;
+                unsafe {
+                    static mut ATRACE: u64 = 0;
+                    if ATRACE < 80 {
+                        ATRACE += 1;
+                        let mut db = [0u8; 32];
+                        klog(b"vfsd: alloc ");
+                        let d1 = dec(c, &mut db);
+                        klog(&db[..d1]);
+                        klog(b"\n");
+                    }
+                }
                 return c;
             }
             c += 1;
@@ -427,7 +438,19 @@ fn fat_set_size(dir_lba: u64, off: usize, size: u64) -> bool {
     }
 }
 
+static mut WTRACE: u64 = 0;
+
 fn fat_write_cluster(c: u64) -> bool {
+    unsafe {
+        if WTRACE < 150 {
+            WTRACE += 1;
+            let mut db = [0u8; 32];
+            klog(b"vfsd: wclu ");
+            let d1 = dec(c, &mut db);
+            klog(&db[..d1]);
+            klog(b"\n");
+        }
+    }
     unsafe { blk_write(FS_DATA_LBA + (c - 2) * FS_CLU_SEC, FS_CLU_SEC, FS_CLU.as_ptr()) }
 }
 
@@ -452,10 +475,24 @@ fn fat_extend(last: u64) -> u64 {
 fn fat_truncate(head: u64, dir_lba: u64, off: usize) -> bool {
     unsafe {
         let mut c = fat_next(head);
+        let mut freed = 0u64;
         while c >= 2 && c < 0x0ffffff8 {
             let nx = fat_next(c);
             fat_free(c);
+            freed += 1;
             c = nx;
+        }
+        static mut TTRACE: u64 = 0;
+        if TTRACE < 30 {
+            TTRACE += 1;
+            let mut db = [0u8; 32];
+            klog(b"vfsd: trun head=");
+            let d1 = dec(head, &mut db);
+            klog(&db[..d1]);
+            klog(b" freed=");
+            let d2 = dec(freed, &mut db);
+            klog(&db[..d2]);
+            klog(b"\n");
         }
         let offh = (head as usize) * 4;
         FAT_BUF[offh] = 0xff;
@@ -854,7 +891,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
                     step += 1;
                 }
                 let off = (pos % clu_bytes) as usize;
-                if off > 0 && !fat_read_cluster(c) {
+                if !fat_read_cluster(c) {
                     return (written as u64, E_IO);
                 }
                 let room = clu_bytes - off;
