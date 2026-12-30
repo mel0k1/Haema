@@ -204,8 +204,15 @@ fn persist_load() {
 }
 
 #[panic_handler]
-fn pd(_i: &PanicInfo) -> ! {
+fn pd(i: &PanicInfo) -> ! {
     klog(b"vfsd: panic\n");
+    if let Some(loc) = i.location() {
+        klog(b"vfsd: panic line ");
+        let mut buf = [0u8; 20];
+        let n = dec(loc.line() as u64, &mut buf);
+        klog(&buf[..n]);
+        klog(b"\n");
+    }
     loop {}
 }
 
