@@ -12,3 +12,6 @@ panic = "abort"
 lto = true
 codegen-units = 1
 strip = true
+
+[dependencies]
+haemalib = { path = "../haemalib" }

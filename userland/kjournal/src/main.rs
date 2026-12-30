@@ -1,59 +1,18 @@
 #![no_std]
 #![no_main]
 
-use core::arch::asm;
 use core::panic::PanicInfo;
 
-const SYS_OPEN: u64 = 0;
-const SYS_READ: u64 = 1;
-const SYS_WRITE: u64 = 2;
-const SYS_CLOSE: u64 = 3;
-const SYS_RECV: u64 = 5;
-const SYS_KLOG: u64 = 8;
-const SYS_YIELD: u64 = 4;
-const SYS_JFEED: u64 = 11;
-const SYS_JSNAP: u64 = 12;
-const SYS_JLOAD: u64 = 13;
-const SYS_JLAST: u64 = 14;
-
-
-const WIRE_BATCH: u64 = 0xa11ce_ba7c;
-const WIRE_DATA: u64 = 0xda7a_0001;
-const WIRE_TX: u64 = 0x7e1a_b1e7;
-const WIRE_IDLE: u64 = 0x1d1e_1d1e;
-const CHUNK: usize = 32;
+use haemalib::{S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_READ, S_RECV, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_TX, klog, put_dec, sys};
 
 
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
-const SYS_NET_TIME: u64 = 22;
 
 
 
 const SNAP_PATH: &[u8] = b"/var/log/journal.snapshot";
 
-fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-    let ret: i64;
-    unsafe {
-        asm!(
-            "syscall",
-            inlateout("rax") n => ret,
-            in("rdi") a1,
-            in("rsi") a2,
-            in("rdx") a3,
-            out("r10") _,
-            out("r8") _,
-            out("r9") _,
-            lateout("rcx") _,
-            lateout("r11") _,
-            options(nostack)
-        );
-    }
-    ret
-}
 
-fn klog(s: &[u8]) {
-    sys(SYS_KLOG, s.as_ptr() as u64, s.len() as u64, 0);
-}
 
 #[panic_handler]
 fn pd(_i: &PanicInfo) -> ! {
@@ -124,7 +83,7 @@ fn escape(out: &mut [u8], pos: &mut usize, b: u8) {
     }
 }
 
-fn put_dec(out: &mut [u8], pos: &mut usize, mut v: u64) {
+fn put_num(out: &mut [u8], pos: &mut usize, mut v: u64) {
     let mut d = [0u8; 20];
     let mut i = d.len();
     if v == 0 {
@@ -151,19 +110,19 @@ fn write_line(fd: i64, no: u64, idx: u64, raw: &[u8]) {
     put(line, &mut pos, b'b');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b':');
-    put_dec(line, &mut pos, no);
+    put_num(line, &mut pos, no);
     put(line, &mut pos, b',');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b'i');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b':');
-    put_dec(line, &mut pos, idx);
+    put_num(line, &mut pos, idx);
     put(line, &mut pos, b',');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b't');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b':');
-    put_dec(line, &mut pos, sys(SYS_NET_TIME, 0, 0, 0) as u64);
+    put_num(line, &mut pos, sys(S_NET_TIME, 0, 0, 0) as u64);
     put(line, &mut pos, b',');
     put(line, &mut pos, b'"');
     put(line, &mut pos, b'r');
@@ -176,7 +135,7 @@ fn write_line(fd: i64, no: u64, idx: u64, raw: &[u8]) {
     put(line, &mut pos, b'"');
     put(line, &mut pos, b'}');
     put(line, &mut pos, b'\n');
-    let _ = sys(SYS_WRITE, fd as u64, line.as_ptr() as u64, pos as u64);
+    let _ = sys(S_WRITE, fd as u64, line.as_ptr() as u64, pos as u64);
 }
 
 
@@ -209,7 +168,7 @@ fn feed_sandbox(lines: &[u8]) -> i64 {
     let feed = unsafe { &mut FEED };
     let n = if lines.len() < feed.len() { lines.len() } else { feed.len() };
     feed[..n].copy_from_slice(&lines[..n]);
-    sys(SYS_JFEED, feed.as_ptr() as u64, n as u64, 0)
+    sys(S_JFEED, feed.as_ptr() as u64, n as u64, 0)
 }
 
 
@@ -266,7 +225,7 @@ fn write_record(fd: i64, no: u64, key: &[u8], val: &[u8]) {
     for c in b"{\"kind\":\"record\",\"tx\":" {
         put(line, &mut pos, *c);
     }
-    put_dec(line, &mut pos, no);
+    put_num(line, &mut pos, no);
     for c in b",\"key\":\"" {
         put(line, &mut pos, *c);
     }
@@ -282,7 +241,7 @@ fn write_record(fd: i64, no: u64, key: &[u8], val: &[u8]) {
     for c in b"\"}\n" {
         put(line, &mut pos, *c);
     }
-    let _ = sys(SYS_WRITE, fd as u64, line.as_ptr() as u64, pos as u64);
+    let _ = sys(S_WRITE, fd as u64, line.as_ptr() as u64, pos as u64);
 }
 
 
@@ -362,12 +321,12 @@ fn journal_tx(fd: i64, no: u64) -> u64 {
 
 
 fn write_file(path: &[u8], bytes: &[u8]) -> i64 {
-    let fd = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
+    let fd = sys(S_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
     if fd < 0 {
         return fd;
     }
-    let w = sys(SYS_WRITE, fd as u64, bytes.as_ptr() as u64, bytes.len() as u64);
-    sys(SYS_CLOSE, fd as u64, 0, 0);
+    let w = sys(S_WRITE, fd as u64, bytes.as_ptr() as u64, bytes.len() as u64);
+    sys(S_CLOSE, fd as u64, 0, 0);
     if w < 0 {
         w
     } else {
@@ -377,20 +336,20 @@ fn write_file(path: &[u8], bytes: &[u8]) -> i64 {
 
 
 fn read_file(path: &[u8], out: &mut [u8]) -> i64 {
-    let fd = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
+    let fd = sys(S_OPEN, path.as_ptr() as u64, path.len() as u64, 0);
     if fd < 0 {
         return fd;
     }
     let mut got = 0usize;
     while got < out.len() {
         let p = unsafe { out.as_mut_ptr().add(got) };
-        let n = sys(SYS_READ, fd as u64, p as u64, (out.len() - got) as u64);
+        let n = sys(S_READ, fd as u64, p as u64, (out.len() - got) as u64);
         if n <= 0 {
             break;
         }
         got += n as usize;
     }
-    sys(SYS_CLOSE, fd as u64, 0, 0);
+    sys(S_CLOSE, fd as u64, 0, 0);
     got as i64
 }
 
@@ -403,14 +362,14 @@ fn restore_sandbox() {
     if n <= 0 {
         return;
     }
-    let mut rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);
+    let mut rows = sys(S_JLOAD, snap.as_ptr() as u64, n as u64, 0);
     for _ in 0..2 {
         if rows >= 0 { break; }
-        rows = sys(SYS_JLOAD, snap.as_ptr() as u64, n as u64, 0);
+        rows = sys(S_JLOAD, snap.as_ptr() as u64, n as u64, 0);
     }
     if rows >= 0 {
         klog(b"kjournal: wasm restored ");
-        put_klog_dec(rows as u64);
+        put_dec(rows as u64);
         klog(b" rows from snapshot\n");
     }
 }
@@ -422,7 +381,7 @@ fn snapshot_roundtrip(verbose: bool) {
     
     
     let snap = unsafe { &mut SNAP };
-    let n = sys(SYS_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
+    let n = sys(S_JSNAP, snap.as_ptr() as u64, snap.len() as u64, 0);
     if n <= 0 {
         if verbose {
             klog(b"kjournal: wasm snapshot empty or failed\n");
@@ -438,7 +397,7 @@ fn snapshot_roundtrip(verbose: bool) {
     }
     if verbose {
         klog(b"kjournal: wasm snapshot ");
-        put_klog_dec(n as u64);
+        put_dec(n as u64);
         klog(b" bytes\n");
     }
     let back = unsafe { &mut BACK };
@@ -446,15 +405,15 @@ fn snapshot_roundtrip(verbose: bool) {
     if n2 <= 0 {
         if verbose {
             klog(b"kjournal: wasm snapshot readback failed n2=");
-            put_klog_dec(if n2 < 0 { (-n2) as u64 } else { 0 });
+            put_dec(if n2 < 0 { (-n2) as u64 } else { 0 });
             klog(b"\n");
         }
         return;
     }
-    let rows = sys(SYS_JLOAD, back.as_ptr() as u64, n2 as u64, 0);
+    let rows = sys(S_JLOAD, back.as_ptr() as u64, n2 as u64, 0);
     if verbose && rows >= 0 {
         klog(b"kjournal: wasm reloaded rows ");
-        put_klog_dec(rows as u64);
+        put_dec(rows as u64);
         klog(b"\n");
     }
 }
@@ -468,7 +427,7 @@ fn log_last_row() {
         TX_LAST_SEEN = true;
     }
     let snap = unsafe { &mut SNAP };
-    let n = sys(SYS_JLAST, snap.as_ptr() as u64, 256, 0);
+    let n = sys(S_JLAST, snap.as_ptr() as u64, 256, 0);
     if n > 0 {
         let total = 21 + n as usize;
         let mut out = [0u8; 2048];
@@ -496,16 +455,16 @@ fn run() -> ! {
     let mut batches = 0u64;
     loop {
         if fd < 0 {
-            let o = sys(SYS_OPEN, LOG_PATH.as_ptr() as u64, LOG_PATH.len() as u64, 0);
+            let o = sys(S_OPEN, LOG_PATH.as_ptr() as u64, LOG_PATH.len() as u64, 0);
             if o < 0 {
-                sys(SYS_YIELD, 0, 0, 0);
+                sys(S_YIELD, 0, 0, 0);
                 continue;
             }
             fd = o;
             klog(b"kjournal: log file open\n");
         }
         let mut m = [0u64; 5];
-        sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
+        sys(S_RECV, m.as_mut_ptr() as u64, 0, 0);
         if m[0] == WIRE_BATCH || m[0] == WIRE_TX {
 
 
@@ -558,13 +517,13 @@ fn run() -> ! {
                             if !WASM_SEEN {
                                 WASM_SEEN = true;
                                 klog(b"kjournal: wasm added ");
-                                put_klog_dec(added as u64);
+                                put_dec(added as u64);
                                 klog(b"\n");
                             }
                         }
                         if batches % 50 == 1 {
                             klog(b"kjournal: ");
-                            put_klog_dec(lines_total);
+                            put_dec(lines_total);
                             klog(b" lines into /var/log/klog.jsonl\n");
                         }
                     }
@@ -587,9 +546,9 @@ fn run() -> ! {
                         let no = TX_NO;
                         let n = journal_tx(fd, no);
                         klog(b"kjournal: record tx ");
-                        put_klog_dec(no);
+                        put_dec(no);
                         klog(b": ");
-                        put_klog_dec(n);
+                        put_dec(n);
                         klog(b" records\n");
                         log_last_row();
                         if n > 0 {
@@ -606,17 +565,3 @@ fn run() -> ! {
     }
 }
 
-fn put_klog_dec(mut v: u64) {
-    let mut d = [0u8; 20];
-    let mut i = d.len();
-    if v == 0 {
-        klog(b"0");
-        return;
-    }
-    while v > 0 {
-        i -= 1;
-        d[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    klog(&d[i..]);
-}

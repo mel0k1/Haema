@@ -1,55 +1,11 @@
 #![no_std]
 #![no_main]
 
-use core::arch::asm;
 use core::panic::PanicInfo;
 
-const SYS_EXIT: u64 = 7;
-const SYS_KLOG: u64 = 8;
-const SYS_KLOG_READ: u64 = 9;
-const SYS_YIELD: u64 = 4;
-const SYS_SEND: u64 = 6;
-const SYS_WHOIS: u64 = 10;
-
+use haemalib::{S_KLOG_READ, S_SEND, S_WHOIS, S_YIELD, WIRE_BATCH, WIRE_CHUNK, WIRE_DATA, WIRE_IDLE, klog, pack64, put_dec, sys};
 
 const WHO_JOURNAL: &[u8] = b"kjournal";
-
-
-const WIRE_BATCH: u64 = 0xa11ce_ba7c;
-const WIRE_DATA: u64 = 0xda7a_0001;
-const WIRE_IDLE: u64 = 0x1d1e_1d1e;
-const CHUNK: usize = 32;
-
-fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-    let ret: i64;
-    unsafe {
-        asm!(
-            "syscall",
-            inlateout("rax") n => ret,
-            in("rdi") a1,
-            in("rsi") a2,
-            in("rdx") a3,
-            out("r10") _,
-            out("r8") _,
-            out("r9") _,
-            lateout("rcx") _,
-            lateout("r11") _,
-            options(nostack)
-        );
-    }
-    ret
-}
-
-fn klog(s: &[u8]) {
-    sys(SYS_KLOG, s.as_ptr() as u64, s.len() as u64, 0);
-}
-
-fn exit(code: u64) -> ! {
-    sys(SYS_EXIT, code, 0, 0);
-    loop {
-        core::hint::spin_loop();
-    }
-}
 
 #[panic_handler]
 fn pd(_i: &PanicInfo) -> ! {
@@ -62,23 +18,14 @@ extern "C" fn _start() -> ! {
     run()
 }
 
-fn pack64(b: &[u8], at: usize) -> u64 {
-    let mut w = 0u64;
-    for j in 0..8 {
-        let byte = if at + j < b.len() { b[at + j] } else { 0 };
-        w |= (byte as u64) << (j * 8);
-    }
-    w
-}
-
 
 
 
 fn send_frames(mbox: u64, batch_no: u64, data: &[u8]) {
-    let n = ((data.len() + CHUNK - 1) / CHUNK) as u64;
+    let n = ((data.len() + WIRE_CHUNK - 1) / WIRE_CHUNK) as u64;
     let h = [WIRE_BATCH, batch_no, data.len() as u64, n, 0];
-    while sys(SYS_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
-        sys(SYS_YIELD, 0, 0, 0);
+    while sys(S_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
+        sys(S_YIELD, 0, 0, 0);
     }
     let mut off = 0usize;
     while off < data.len() {
@@ -89,10 +36,10 @@ fn send_frames(mbox: u64, batch_no: u64, data: &[u8]) {
             pack64(data, off + 16),
             pack64(data, off + 24),
         ];
-        while sys(SYS_SEND, mbox, f.as_ptr() as u64, 0) < 0 {
-            sys(SYS_YIELD, 0, 0, 0);
+        while sys(S_SEND, mbox, f.as_ptr() as u64, 0) < 0 {
+            sys(S_YIELD, 0, 0, 0);
         }
-        off += CHUNK;
+        off += WIRE_CHUNK;
     }
 }
 
@@ -107,15 +54,15 @@ fn run() -> ! {
     let mut mbox: u64 = 0;
     loop {
         if mbox == 0 {
-            let w = sys(SYS_WHOIS, WHO_JOURNAL.as_ptr() as u64, WHO_JOURNAL.len() as u64, 0);
+            let w = sys(S_WHOIS, WHO_JOURNAL.as_ptr() as u64, WHO_JOURNAL.len() as u64, 0);
             if w <= 0 {
-                sys(SYS_YIELD, 0, 0, 0);
+                sys(S_YIELD, 0, 0, 0);
                 continue;
             }
             mbox = w as u64;
             klog(b"klogd: journal mailbox found\n");
         }
-        let n = sys(SYS_KLOG_READ, buf.as_mut_ptr() as u64, 512, 0);
+        let n = sys(S_KLOG_READ, buf.as_mut_ptr() as u64, 512, 0);
         if n <= 0 {
             
             
@@ -123,14 +70,14 @@ fn run() -> ! {
                 idle_reads += 1;
                 if idle_reads >= 16 {
                     let h = [WIRE_IDLE, 0, 0, 0, 0];
-                    while sys(SYS_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
-                        sys(SYS_YIELD, 0, 0, 0);
+                    while sys(S_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
+                        sys(S_YIELD, 0, 0, 0);
                     }
                     was_busy = false;
                     idle_reads = 0;
                 }
             }
-            sys(SYS_YIELD, 0, 0, 0);
+            sys(S_YIELD, 0, 0, 0);
             continue;
         }
         idle_reads = 0;
@@ -140,7 +87,7 @@ fn run() -> ! {
         send_frames(mbox, batches, &buf[..n as usize]);
         
         
-        sys(SYS_YIELD, 0, 0, 0);
+        sys(S_YIELD, 0, 0, 0);
         journaled += n as u64;
         if batches % 100 == 1 {
             klog(b"klogd: drained ");
@@ -152,17 +99,3 @@ fn run() -> ! {
     }
 }
 
-fn put_dec(mut v: u64) {
-    let mut d = [0u8; 20];
-    let mut i = d.len();
-    if v == 0 {
-        klog(b"0");
-        return;
-    }
-    while v > 0 {
-        i -= 1;
-        d[i] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    klog(&d[i..]);
-}

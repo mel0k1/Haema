@@ -1,17 +1,9 @@
 #![no_std]
 #![no_main]
 
-use core::arch::asm;
 use core::panic::PanicInfo;
 
-const SYS_YIELD: u64 = 4;
-const SYS_RECV: u64 = 5;
-const SYS_SEND: u64 = 6;
-const SYS_KLOG: u64 = 8;
-const SYS_PERSIST_READ: u64 = 15;
-const SYS_PERSIST_WRITE: u64 = 16;
-const SYS_BLK_READ: u64 = 25;
-const SYS_BLK_WRITE: u64 = 28;
+use haemalib::{REPLY_MAGIC, S_BLK_READ, S_BLK_WRITE, S_KLOG, S_PERSIST_READ, S_PERSIST_WRITE, S_RECV, S_SEND, S_YIELD, dec, klog, sys};
 
 const FS_LBA: u64 = 16384;
 const FAT_SECTORS_MAX: u64 = 128;
@@ -20,8 +12,6 @@ const OP_OPEN: u64 = 1;
 const OP_READ: u64 = 2;
 const OP_WRITE: u64 = 3;
 const OP_CLOSE: u64 = 4;
-
-const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 
 const E_NOENT: u64 = 3;
 const E_BADF: u64 = 4;
@@ -96,29 +86,7 @@ static mut FS_READY: bool = false;
 static mut FS_FATSZ: u64 = 0;
 static mut FS_SCAN_HINT: u64 = 2;
 
-fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-    let ret: i64;
-    unsafe {
-        asm!(
-            "syscall",
-            inlateout("rax") n => ret,
-            in("rdi") a1,
-            in("rsi") a2,
-            in("rdx") a3,
-            out("r10") _,
-            out("r8") _,
-            out("r9") _,
-            lateout("rcx") _,
-            lateout("r11") _,
-            options(nostack)
-        );
-    }
-    ret
-}
 
-fn klog(s: &[u8]) {
-    sys(SYS_KLOG, s.as_ptr() as u64, s.len() as u64, 0);
-}
 
 fn put_u64(b: &mut [u8], at: usize, v: u64) {
     let mut x = v;
@@ -138,22 +106,6 @@ fn get_u64(b: &[u8], at: usize) -> u64 {
 
 
 
-fn put_klog_dec_buf(v: u64, buf: &mut [u8]) -> usize {
-    let mut u = v;
-    let mut i = buf.len();
-    if u == 0 {
-        buf[i - 1] = b'0';
-        return 1;
-    }
-    while u > 0 {
-        i -= 1;
-        buf[i] = b'0' + (u % 10) as u8;
-        u /= 10;
-    }
-    let n = buf.len() - i;
-    buf.copy_within(i.., 0);
-    n
-}
 
 fn dec_i64(v: i64, buf: &mut [u8]) -> usize {
     let neg = v < 0;
@@ -191,14 +143,14 @@ fn persist_save() {
         }
         let n = 16 + LOG_LEN + 8 + SNAP_LEN;
         if n <= PERSIST_CAP {
-            sys(SYS_PERSIST_WRITE, b.as_ptr() as u64, n as u64, 0);
+            sys(S_PERSIST_WRITE, b.as_ptr() as u64, n as u64, 0);
         }
     }
 }
 
 
 fn persist_load() {
-    let n = sys(SYS_PERSIST_READ, unsafe { PERSIST_BUF.as_mut_ptr() } as u64, PERSIST_CAP as u64, 0);
+    let n = sys(S_PERSIST_READ, unsafe { PERSIST_BUF.as_mut_ptr() } as u64, PERSIST_CAP as u64, 0);
     klog(b"vfsd: pload n=");
     let mut nb = [0u8; 20];
     let nn = dec_i64(n, &mut nb);
@@ -236,34 +188,18 @@ fn persist_load() {
             msg[mp] = *ch;
             mp += 1;
         }
-        mp += put_klog_dec_buf(log_len as u64, &mut msg[mp..]);
+        mp += dec(log_len as u64, &mut msg[mp..]);
         for ch in b" bytes, snap " {
             msg[mp] = *ch;
             mp += 1;
         }
-        mp += put_klog_dec_buf(snap_len as u64, &mut msg[mp..]);
+        mp += dec(snap_len as u64, &mut msg[mp..]);
         msg[mp] = b')';
         mp += 1;
         msg[mp] = b'\n';
         mp += 1;
         klog(&msg[..mp]);
     }
-}
-
-fn put_klog_dec(mut v: u64) {
-    let mut buf = [0u8; 20];
-    let mut i = 20;
-    if v == 0 {
-        i = 19;
-        buf[19] = b'0';
-    } else {
-        while v > 0 {
-            i -= 1;
-            buf[i] = b'0' + (v % 10) as u8;
-            v /= 10;
-        }
-    }
-    klog(&buf[i..20]);
 }
 
 #[panic_handler]
@@ -279,7 +215,7 @@ extern "C" fn _start() -> ! {
 }
 
 fn blk_read(lba: u64, n: u64, buf: *mut u8) -> bool {
-    sys(SYS_BLK_READ, lba, buf as u64, n) == (n * 512) as i64
+    sys(S_BLK_READ, lba, buf as u64, n) == (n * 512) as i64
 }
 
 fn fat_init() {
@@ -332,7 +268,7 @@ fn fat_read_cluster(c: u64) -> bool {
 }
 
 fn blk_write(lba: u64, n: u64, buf: *const u8) -> bool {
-    sys(SYS_BLK_WRITE, lba, buf as u64, n) == (n * 512) as i64
+    sys(S_BLK_WRITE, lba, buf as u64, n) == (n * 512) as i64
 }
 
 fn fat_sync_fat() -> bool {
@@ -965,7 +901,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             return (0, E_RO);
         }
     }
-    sys(SYS_KLOG, m[2], m[3], 0);
+    sys(S_KLOG, m[2], m[3], 0);
     (m[3], 0)
 }
 
@@ -975,7 +911,7 @@ fn run() -> ! {
     klog(b"vfsd: ramfs up, serving /etc/motd and /dev/console\n");
     loop {
         let mut m = [0u64; 5];
-        sys(SYS_RECV, m.as_mut_ptr() as u64, 0, 0);
+        sys(S_RECV, m.as_mut_ptr() as u64, 0, 0);
         let (val, err) = match m[0] {
             OP_OPEN => handle_open(&m),
             OP_READ => handle_read(&m),
@@ -987,8 +923,8 @@ fn run() -> ! {
             _ => (0, E_BADF),
         };
         let reply = [REPLY_MAGIC, val, err, 0, 0];
-        while sys(SYS_SEND, m[4], reply.as_ptr() as u64, 0) < 0 {
-            sys(SYS_YIELD, 0, 0, 0);
+        while sys(S_SEND, m[4], reply.as_ptr() as u64, 0) < 0 {
+            sys(S_YIELD, 0, 0, 0);
         }
     }
 }

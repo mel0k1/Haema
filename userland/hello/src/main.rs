@@ -1,58 +1,9 @@
 #![no_std]
 #![no_main]
 
-use core::arch::asm;
 use core::panic::PanicInfo;
 
-const SYS_OPEN: u64 = 0;
-const SYS_READ: u64 = 1;
-const SYS_WRITE: u64 = 2;
-const SYS_CLOSE: u64 = 3;
-const SYS_YIELD: u64 = 4;
-const SYS_SEND: u64 = 6;
-const SYS_EXIT: u64 = 7;
-const SYS_KLOG: u64 = 8;
-const SYS_WHOIS: u64 = 10;
-
-
-const WIRE_TX: u64 = 0x7e1a_b1e7;
-const WIRE_DATA: u64 = 0xda7a_0001;
-
-fn sys(n: u64, a1: u64, a2: u64, a3: u64) -> i64 {
-    let ret: i64;
-    unsafe {
-        asm!(
-            "syscall",
-            inlateout("rax") n => ret,
-            in("rdi") a1,
-            in("rsi") a2,
-            in("rdx") a3,
-            out("r10") _,
-            out("r8") _,
-            out("r9") _,
-            lateout("rcx") _,
-            lateout("r11") _,
-            options(nostack)
-        );
-    }
-    ret
-}
-
-fn klog(s: &[u8]) {
-    sys(SYS_KLOG, s.as_ptr() as u64, s.len() as u64, 0);
-}
-
-fn pack64(b: &[u8], at: usize) -> u64 {
-    let mut w = 0u64;
-    for j in 0..8 {
-        let byte = if at + j < b.len() { b[at + j] } else { 0 };
-        w |= (byte as u64) << (j * 8);
-    }
-    w
-}
-
-
-
+use haemalib::{S_CLOSE, S_OPEN, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, exit, klog, pack64, sys};
 
 fn send_record_tx() {
     let payload = b"event=boot-ok\napp=hello\n";
@@ -60,14 +11,14 @@ fn send_record_tx() {
     let h = [WIRE_TX, 1, payload.len() as u64, n, 0];
     let mbox = loop {
         let nm = b"kjournal";
-        let w = sys(SYS_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
+        let w = sys(S_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
         if w > 0 {
             break w as u64;
         }
-        sys(SYS_YIELD, 0, 0, 0);
+        sys(S_YIELD, 0, 0, 0);
     };
-    while sys(SYS_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
-        sys(SYS_YIELD, 0, 0, 0);
+    while sys(S_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
+        sys(S_YIELD, 0, 0, 0);
     }
     let f = [
         WIRE_DATA,
@@ -76,18 +27,12 @@ fn send_record_tx() {
         pack64(payload, 16),
         pack64(payload, 24),
     ];
-    while sys(SYS_SEND, mbox, f.as_ptr() as u64, 0) < 0 {
-        sys(SYS_YIELD, 0, 0, 0);
+    while sys(S_SEND, mbox, f.as_ptr() as u64, 0) < 0 {
+        sys(S_YIELD, 0, 0, 0);
     }
     klog(b"hello: record tx sent\n");
 }
 
-fn exit(code: u64) -> ! {
-    sys(SYS_EXIT, code, 0, 0);
-    loop {
-        core::hint::spin_loop();
-    }
-}
 
 #[panic_handler]
 fn pd(_i: &PanicInfo) -> ! {
@@ -102,25 +47,25 @@ extern "C" fn _start() -> ! {
 
 fn run() -> ! {
     let mut buf = [0u8; 256];
-    let h = sys(SYS_OPEN, b"/etc/motd".as_ptr() as u64, 9, 0);
+    let h = sys(S_OPEN, b"/etc/motd".as_ptr() as u64, 9, 0);
     if h < 0 {
         klog(b"hello: open motd failed\n");
         exit(1);
     }
-    let n = sys(SYS_READ, h as u64, buf.as_mut_ptr() as u64, 200);
-    sys(SYS_CLOSE, h as u64, 0, 0);
+    let n = sys(S_READ, h as u64, buf.as_mut_ptr() as u64, 200);
+    sys(S_CLOSE, h as u64, 0, 0);
     if n < 0 {
         klog(b"hello: read motd failed\n");
         exit(2);
     }
-    let c = sys(SYS_OPEN, b"/dev/console".as_ptr() as u64, 12, 0);
+    let c = sys(S_OPEN, b"/dev/console".as_ptr() as u64, 12, 0);
     if c < 0 {
         klog(b"hello: open console failed\n");
         exit(3);
     }
-    sys(SYS_WRITE, c as u64, buf.as_ptr() as u64, n as u64);
+    sys(S_WRITE, c as u64, buf.as_ptr() as u64, n as u64);
     sys(
-        SYS_WRITE,
+        S_WRITE,
         c as u64,
         b"hello: ring 3 syscall ok\n".as_ptr() as u64,
         25,
@@ -136,7 +81,7 @@ fn run() -> ! {
         klog(&s);
         i += 1;
     }
-    sys(SYS_CLOSE, c as u64, 0, 0);
+    sys(S_CLOSE, c as u64, 0, 0);
     send_record_tx();
     exit(0);
 }
