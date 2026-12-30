@@ -681,7 +681,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             let base = FD_BASE[i];
             let magic = FD_MAGIC[i];
             let want = m[3] as usize;
-            let nsect = ((want + 511) / 512) as u64;
+            let nsect = (want + 511) / 512;
             if nsect + 1 > FD_DIROFF[i] {
                 return (0, E_IO);
             }
@@ -690,16 +690,16 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             if !blk_write(base, 1, FS_SEC.as_ptr()) {
                 return (0, E_IO);
             }
-            let mut sec = 0u64;
+            let mut sec = 0usize;
             while sec < nsect {
-                let off = (sec * 512) as usize;
+                let off = sec * 512;
                 let left = want - off;
                 let take = if left >= 512 { 512 } else { left };
                 core::ptr::copy_nonoverlapping((m[2] + off as u64) as *const u8, FS_SEC.as_mut_ptr(), take);
                 if take < 512 {
                     core::ptr::write_bytes(FS_SEC.as_mut_ptr().add(take), 0, 512 - take);
                 }
-                if !blk_write(base + 1 + sec, 1, FS_SEC.as_ptr()) {
+                if !blk_write(base + 1 + sec as u64, 1, FS_SEC.as_ptr()) {
                     return (0, E_IO);
                 }
                 sec += 1;
