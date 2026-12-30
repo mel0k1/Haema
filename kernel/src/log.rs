@@ -50,6 +50,33 @@ pub fn putc(b: u8) {
     RING.head.store(head.wrapping_add(1), Ordering::Relaxed);
 }
 
+pub fn rawc(b: u8) {
+    unsafe { serial_write(b) }
+}
+
+pub fn puts_raw(s: &str) {
+    for b in s.as_bytes() {
+        rawc(*b);
+    }
+}
+
+pub fn dec_raw(mut v: u64) {
+    if v == 0 {
+        rawc(b'0');
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    while v > 0 {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    for b in &buf[i..] {
+        rawc(*b);
+    }
+}
+
 pub fn puts_atomic(bytes: &[u8]) {
     let enabled = interrupts::are_enabled();
     interrupts::disable();
