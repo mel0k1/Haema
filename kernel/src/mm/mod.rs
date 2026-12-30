@@ -195,14 +195,19 @@ pub fn free_user_tree(root: u64) {
 }
 
 pub fn window_init(root: u64) {
-    let mut frames = paging::FRAMES.lock();
-    let frames = frames.as_mut().expect("frames");
     let mut arr = [0u64; WINDOW_PAGES];
+    {
+        let mut frames = paging::FRAMES.lock();
+        let frames = frames.as_mut().expect("frames");
+        let mut i = 0usize;
+        while i < WINDOW_PAGES {
+            arr[i] = frames.alloc().expect("window frame");
+            i += 1;
+        }
+    }
     let mut i = 0usize;
     while i < WINDOW_PAGES {
-        let f = frames.alloc().expect("window frame");
-        arr[i] = f;
-        paging::map_phys_at_user(root, WINDOW_VA + (i as u64) * 4096, f);
+        paging::map_phys_at_user(root, WINDOW_VA + (i as u64) * 4096, arr[i]);
         i += 1;
     }
     *WINDOW_FRAMES.lock() = Some(arr);
