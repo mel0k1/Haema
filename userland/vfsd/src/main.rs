@@ -692,7 +692,7 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
                 if clu >= 2 {
                     let fd = alloc_fd();
                     if fd >= 0 {
-                        let i = fd as usize;
+                        let i = fd_slot(fd);
                         FD_KIND[i] = KIND_FATW;
                         FD_CLUSTER[i] = clu;
                         FD_FSIZE[i] = size;
@@ -711,7 +711,7 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
         if fd < 0 {
             return (0, E_BADF);
         }
-        let i = fd as usize;
+        let i = fd_slot(fd);
         unsafe {
             FD_KIND[i] = KIND_FAT;
             FD_CLUSTER[i] = clu;
@@ -727,7 +727,7 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
             if fd < 0 {
                 return (0, E_BADF);
             }
-            let i = fd as usize;
+            let i = fd_slot(fd);
             let kind = match idx {
                 1 => KIND_CONSOLE,
                 2 => KIND_APPEND,
