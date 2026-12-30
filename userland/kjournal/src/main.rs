@@ -405,7 +405,10 @@ fn snapshot_roundtrip(verbose: bool) {
     if n2 <= 0 {
         if verbose {
             klog(b"kjournal: wasm snapshot readback failed n2=");
-            put_dec(if n2 < 0 { (-n2) as u64 } else { 0 });
+            if n2 < 0 {
+                klog(b"-");
+            }
+            put_dec(if n2 < 0 { (-n2) as u64 } else { n2 as u64 });
             klog(b"\n");
         }
         return;
