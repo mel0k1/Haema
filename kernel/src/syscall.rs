@@ -84,6 +84,7 @@ pub static LAST_A1: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 pub static LAST_A2: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 pub static LAST_A3: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
+#[unsafe(no_mangle)]
 pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
     sched::mark_syscall(true);
     let num = unsafe { *frame.add(15) };
