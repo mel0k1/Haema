@@ -482,8 +482,10 @@ pub fn put_dec_buf(v: u64, buf: &mut [u8]) -> usize {
     let mut u = v;
     let mut i = buf.len();
     if u == 0 {
-        buf[i - 1] = b'0';
-        return 1;
+        i -= 1;
+        buf[i] = b'0';
+        buf.copy_within(i.., 0);
+        return buf.len() - i;
     }
     while u > 0 {
         i -= 1;

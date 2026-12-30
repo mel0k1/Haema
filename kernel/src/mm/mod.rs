@@ -174,9 +174,7 @@ pub fn new_user_root() -> u64 {
 }
 
 pub fn map_user_at_root(root: u64, va: u64, pages: u64, exec: bool) {
-    log::puts("mm: ustack map\n");
     paging::map_range_at_user(root, va, pages, exec);
-    log::puts("mm: ustack mapped\n");
 }
 
 pub fn translate_at(root: u64, va: u64) -> u64 {

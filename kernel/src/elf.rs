@@ -174,15 +174,14 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
             mm::map_user_at_root(root, from, (end_page - from) / 4096, exec);
             mapped_until = end_page;
         }
-        log::puts("elf: map seg ok\n");
         let hh = mm::hhdm_off();
+        let fstart = p_va;
+        let fend = p_va + p_filesz;
+        let mend = p_va + p_memsz;
         let mut page = start_page;
         while page < end_page {
             let phys = mm::translate_at(root, page);
             let dst = (phys + hh) as *mut u8;
-            unsafe { mem::memset(dst as *mut core::ffi::c_void, 0, 4096) };
-            let fstart = p_va;
-            let fend = p_va + p_filesz;
             if page + 4096 > fstart && page < fend {
                 let s0 = if fstart > page { (fstart - page) as usize } else { 0 };
                 let s1 = if fend < page + 4096 { (fend - page) as usize } else { 4096 };
@@ -194,6 +193,15 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
                         s1 - s0,
                     )
                 };
+            }
+            let z0 = if fend > page {
+                if fend < page + 4096 { (fend - page) as usize } else { 4096 }
+            } else {
+                0
+            };
+            let z1 = if mend < page + 4096 { (mend - page) as usize } else { 4096 };
+            if z1 > z0 {
+                unsafe { mem::memset(dst.add(z0) as *mut core::ffi::c_void, 0, z1 - z0) };
             }
             page += 4096;
         }
@@ -212,8 +220,6 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
     log::hex64(mm::translate_at(root, entry & !4095));
     log::puts(" stack_t=");
     log::hex64(mm::translate_at(root, ustack));
-    log::puts(" code_t2=");
-    log::hex64(mm::translate_at(root, entry & !4095));
     log::putc(b'\n');
     let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx, root);
     if idx < MOD_NAMES.len() as u64 {

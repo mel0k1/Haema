@@ -259,7 +259,6 @@ pub fn map_range_at_user(root: u64, va: u64, pages: u64, exec: bool) {
     let hh = HH.load(Ordering::Relaxed);
     let mut frames = FRAMES.lock();
     let frames = frames.as_mut().expect("frames");
-    crate::log::puts("paging: range user start\n");
     let utf = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
     let leaf = if exec { utf } else { utf | PageTableFlags::NO_EXECUTE };
     let l4 = (root + hh) as *mut PageTable;
@@ -273,7 +272,6 @@ pub fn map_range_at_user(root: u64, va: u64, pages: u64, exec: bool) {
         l1[page.p1_index()].set_addr(PhysAddr::new(frame), leaf);
         i += 1;
     }
-    crate::log::puts("paging: range user done\n");
 }
 
 pub fn map_phys_at_user(root: u64, va: u64, phys: u64) {
