@@ -372,9 +372,9 @@ fn restore_sandbox() {
         put_dec(rows as u64);
         klog(b" rows from snapshot\n");
         let mut rb = [0u8; 4096];
-        let rn = sys(S_REG_PULL, rb.as_mut_ptr() as u64, rb.len() as u64);
+        let rn = sys(S_REG_PULL, rb.as_mut_ptr() as u64, rb.len() as u64, 0);
         if rn > 0 {
-            let loaded = sys(S_REG_LOAD, rb.as_mut_ptr() as u64, rn as u64);
+            let loaded = sys(S_REG_LOAD, rb.as_mut_ptr() as u64, rn as u64, 0);
             if loaded > 0 {
                 klog(b"kjournal: registry restored ");
                 put_dec(loaded as u64);
@@ -390,9 +390,9 @@ fn restore_sandbox() {
 fn snapshot_roundtrip(verbose: bool) {
     unsafe {
         let mut fb = [0u8; 4096];
-        let fn_len = sys(S_REG_FETCH, fb.as_mut_ptr() as u64, fb.len() as u64);
+        let fn_len = sys(S_REG_FETCH, fb.as_mut_ptr() as u64, fb.len() as u64, 0);
         if fn_len > 0 {
-            let pushed = sys(S_REG_PUSH, fb.as_mut_ptr() as u64, fn_len as u64);
+            let pushed = sys(S_REG_PUSH, fb.as_mut_ptr() as u64, fn_len as u64, 0);
             if pushed > 0 && verbose {
                 klog(b"kjournal: registry saved ");
                 put_dec(pushed as u64);
