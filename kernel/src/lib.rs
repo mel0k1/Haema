@@ -79,6 +79,12 @@ pub extern "C" fn haema_fault_info() {
     log::dec64(sched::current_mod());
     log::puts(" sysc=");
     log::dec64(syscall::LAST_SYSCALL.load(core::sync::atomic::Ordering::Relaxed));
+    log::puts(" a1=0x");
+    log::hex64(syscall::LAST_A1.load(core::sync::atomic::Ordering::Relaxed));
+    log::puts(" a2=0x");
+    log::hex64(syscall::LAST_A2.load(core::sync::atomic::Ordering::Relaxed));
+    log::puts(" a3=0x");
+    log::hex64(syscall::LAST_A3.load(core::sync::atomic::Ordering::Relaxed));
     log::putc(b'\n');
 }
 

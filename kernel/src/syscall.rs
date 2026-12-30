@@ -80,13 +80,20 @@ unsafe extern "C" {
 pub static LAST_SYSCALL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 #[unsafe(no_mangle)]
+pub static LAST_A1: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static LAST_A2: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static LAST_A3: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
     sched::mark_syscall(true);
     let num = unsafe { *frame.add(15) };
-    LAST_SYSCALL.store(num, core::sync::atomic::Ordering::Relaxed);
     let a1 = unsafe { *frame.add(10) };
     let a2 = unsafe { *frame.add(11) };
     let a3 = unsafe { *frame.add(12) };
+    LAST_SYSCALL.store(num, core::sync::atomic::Ordering::Relaxed);
+    LAST_A1.store(a1, core::sync::atomic::Ordering::Relaxed);
+    LAST_A2.store(a2, core::sync::atomic::Ordering::Relaxed);
+    LAST_A3.store(a3, core::sync::atomic::Ordering::Relaxed);
     if num == S_EXIT {
         return sched::kill_current(frame);
     }
