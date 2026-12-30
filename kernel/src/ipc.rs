@@ -47,14 +47,30 @@ impl Mailbox {
 pub struct Ipc {
     boxes: [Mailbox; MAX_BOXES],
     used: [bool; MAX_BOXES],
-    next: u64,
+    gen: [u32; MAX_BOXES],
 }
 
 static IPC: spin::Mutex<Ipc> = spin::Mutex::new(Ipc {
     boxes: [Mailbox::EMPTY; MAX_BOXES],
     used: [false; MAX_BOXES],
-    next: 1,
+    gen: [0; MAX_BOXES],
 });
+
+fn handle_of(k: usize, gen: u32) -> u64 {
+    ((gen as u64) << 32) | ((k + 1) as u64)
+}
+
+fn decode(id: u64) -> Option<usize> {
+    let raw = (id & 0xFFFF_FFFF) as usize;
+    if raw == 0 || raw > MAX_BOXES {
+        return None;
+    }
+    Some(raw - 1)
+}
+
+fn open_slot(ipc: &Ipc, id: u64, k: usize) -> bool {
+    ipc.used[k] && ipc.gen[k] == (id >> 32) as u32
+}
 
 pub fn create() -> u64 {
     let mut ipc = IPC.lock();
@@ -63,44 +79,38 @@ pub fn create() -> u64 {
             ipc.used[k] = true;
             ipc.boxes[k].head = 0;
             ipc.boxes[k].tail = 0;
-            return (k + 1) as u64;
+            return handle_of(k, ipc.gen[k]);
         }
     }
-    let id = ipc.next;
-    if (id as usize) > MAX_BOXES {
-        return 0;
-    }
-    ipc.next += 1;
-    let i = (id - 1) as usize;
-    ipc.used[i] = true;
-    ipc.boxes[i].head = 0;
-    ipc.boxes[i].tail = 0;
-    id
+    0
 }
 
 pub fn destroy(id: u64) {
-    if id == 0 {
+    let Some(k) = decode(id) else {
+        return;
+    };
+    let mut ipc = IPC.lock();
+    if !open_slot(&ipc, id, k) {
         return;
     }
-    let mut ipc = IPC.lock();
-    let i = (id - 1) as usize;
-    if i < MAX_BOXES {
-        ipc.used[i] = false;
-        ipc.boxes[i].head = 0;
-        ipc.boxes[i].tail = 0;
-    }
+    ipc.used[k] = false;
+    ipc.gen[k] = ipc.gen[k].wrapping_add(1);
+    ipc.boxes[k].head = 0;
+    ipc.boxes[k].tail = 0;
 }
 
 pub fn send(id: u64, msg: Message) -> bool {
     if id & REPLY_TAG != 0 {
         return sched::deliver_reply(id & !REPLY_TAG, msg);
     }
+    let Some(k) = decode(id) else {
+        return false;
+    };
     let mut ipc = IPC.lock();
-    let i = (id - 1) as usize;
-    if i >= MAX_BOXES || !ipc.used[i] {
+    if !open_slot(&ipc, id, k) {
         return false;
     }
-    if !ipc.boxes[i].push(msg) {
+    if !ipc.boxes[k].push(msg) {
         return false;
     }
     drop(ipc);
@@ -110,12 +120,14 @@ pub fn send(id: u64, msg: Message) -> bool {
 }
 
 pub fn try_recv(id: u64) -> Option<Message> {
+    let Some(k) = decode(id) else {
+        return None;
+    };
     let mut ipc = IPC.lock();
-    let i = (id - 1) as usize;
-    if i >= MAX_BOXES || !ipc.used[i] {
+    if !open_slot(&ipc, id, k) {
         return None;
     }
-    ipc.boxes[i].pop()
+    ipc.boxes[k].pop()
 }
 
 pub fn recv(id: u64) -> Message {

@@ -82,6 +82,12 @@ fn run() -> ! {
         i += 1;
     }
     sys(S_CLOSE, c as u64, 0, 0);
+    let stale = sys(S_READ, h as u64, buf.as_mut_ptr() as u64, 8);
+    if stale >= 0 {
+        klog(b"hello: stale fd accepted\n");
+        exit(6);
+    }
+    klog(b"hello: stale fd rejected\n");
     let g = sys(S_PORT_IN, 0x80, 0, 0);
     if g < 0 {
         klog(b"hello: port 0x80 denied\n");

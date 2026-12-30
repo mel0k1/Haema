@@ -66,6 +66,7 @@ static mut PERSIST_BUF: [u8; PERSIST_CAP] = [0; PERSIST_CAP];
 const TREE_MAGIC: u64 = 0x4854_5245_3100_0000;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
+static mut FD_GEN: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_KIND: [u64; MAX_FD] = [0; MAX_FD];
 static mut FD_FILE: [usize; MAX_FD] = [0; MAX_FD];
 static mut FD_POS: [usize; MAX_FD] = [0; MAX_FD];
@@ -591,27 +592,46 @@ fn alloc_fd() -> i64 {
         for i in 0..MAX_FD {
             if !FD_USED[i] {
                 FD_USED[i] = true;
-                return i as i64;
+                return ((FD_GEN[i] as i64) << 8) | i as i64;
             }
         }
     }
     -1
 }
 
-fn free_fd(fd: i64) {
+fn fd_slot(fd: i64) -> usize {
+    if fd < 0 {
+        return MAX_FD;
+    }
+    let slot = (fd & 0xFF) as usize;
+    if slot >= MAX_FD {
+        return MAX_FD;
+    }
+    let gen = (fd as u64) >> 8;
     unsafe {
-        let i = fd as usize;
-        if i < MAX_FD {
-            FD_USED[i] = false;
-            FD_KIND[i] = 0;
-            FD_FILE[i] = 0;
-            FD_POS[i] = 0;
-            FD_CLUSTER[i] = 0;
-            FD_FSIZE[i] = 0;
-            FD_DIRLBA[i] = 0;
-            FD_DIROFF[i] = 0;
-            FD_TRUNC[i] = false;
+        if !FD_USED[slot] || FD_GEN[slot] != gen {
+            return MAX_FD;
         }
+    }
+    slot
+}
+
+fn free_fd(fd: i64) {
+    let slot = fd_slot(fd);
+    if slot >= MAX_FD {
+        return;
+    }
+    unsafe {
+        FD_USED[slot] = false;
+        FD_GEN[slot] += 1;
+        FD_KIND[slot] = 0;
+        FD_FILE[slot] = 0;
+        FD_POS[slot] = 0;
+        FD_CLUSTER[slot] = 0;
+        FD_FSIZE[slot] = 0;
+        FD_DIRLBA[slot] = 0;
+        FD_DIROFF[slot] = 0;
+        FD_TRUNC[slot] = false;
     }
 }
 
@@ -718,15 +738,11 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
 }
 
 fn handle_read(m: &[u64; 5]) -> (u64, u64) {
-    let fd = m[1] as i64;
-    if fd < 0 || fd as usize >= MAX_FD {
+    let i = fd_slot(m[1] as i64);
+    if i >= MAX_FD {
         return (0, E_BADF);
     }
-    let i = fd as usize;
     unsafe {
-        if !FD_USED[i] {
-            return (0, E_BADF);
-        }
         if FD_KIND[i] == KIND_FAT || FD_KIND[i] == KIND_FATW {
             let pos = FD_POS[i] as u64;
             if pos >= FD_FSIZE[i] {
@@ -797,15 +813,11 @@ fn handle_read(m: &[u64; 5]) -> (u64, u64) {
 }
 
 fn handle_write(m: &[u64; 5]) -> (u64, u64) {
-    let fd = m[1] as i64;
-    if fd < 0 || fd as usize >= MAX_FD {
+    let i = fd_slot(m[1] as i64);
+    if i >= MAX_FD {
         return (0, E_BADF);
     }
-    let i = fd as usize;
     unsafe {
-        if !FD_USED[i] {
-            return (0, E_BADF);
-        }
         if FD_KIND[i] == KIND_FATW {
             if FD_TRUNC[i] && FD_FSIZE[i] > 0 {
                 fat_truncate(FD_CLUSTER[i], FD_DIRLBA[i], FD_DIROFF[i]);
