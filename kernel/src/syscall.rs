@@ -79,6 +79,7 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 pub static LAST_SYSCALL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
+#[unsafe(no_mangle)]
 pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
     sched::mark_syscall(true);
     let num = unsafe { *frame.add(15) };
