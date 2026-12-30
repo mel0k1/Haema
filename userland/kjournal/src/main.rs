@@ -70,12 +70,20 @@ fn escape(out: &mut [u8], pos: &mut usize, b: u8) {
             put(out, pos, b'\\');
             put(out, pos, b'r');
         }
-        c if c < 0x20 => {
+        c if c >= 0x80 => {
             put(out, pos, b'\\');
             put(out, pos, b'u');
             put(out, pos, b'0');
             put(out, pos, b'0');
             const HEX: &[u8] = b"0123456789abcdef";
+            put(out, pos, HEX[(c >> 4) as usize]);
+            put(out, pos, HEX[(c & 0xf) as usize]);
+        }
+        c if c < 0x20 => {
+            put(out, pos, b'\\');
+            put(out, pos, b'u');
+            put(out, pos, b'0');
+            put(out, pos, b'0');
             put(out, pos, HEX[(c >> 4) as usize]);
             put(out, pos, HEX[(c & 0xf) as usize]);
         }
