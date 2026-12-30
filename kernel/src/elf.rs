@@ -206,6 +206,13 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
         mm::window_init(root);
         log::puts("elf: window ok\n");
     }
+    log::puts("elf: task root=");
+    log::hex64(root);
+    log::puts(" entry_t=");
+    log::hex64(mm::translate_at(root, entry & !4095));
+    log::puts(" stack_t=");
+    log::hex64(mm::translate_at(root, ustack));
+    log::putc(b'\n');
     let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx, root);
     if idx < MOD_NAMES.len() as u64 {
         crate::registry::register(
