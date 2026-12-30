@@ -41,6 +41,8 @@ pub const S_REG_FETCH: u64 = 31;
 pub const S_REG_PUSH: u64 = 32;
 pub const S_REG_PULL: u64 = 33;
 pub const S_REG_LOAD: u64 = 34;
+pub const S_CAP_GRANT: u64 = 35;
+pub const S_CAP_REVOKE: u64 = 36;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -536,6 +538,28 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     }
                     n as u64
                 }
+            }
+        }
+        S_CAP_GRANT => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if a2 & !sched::current_caps() != 0 {
+                neg(E_PERM)
+            } else if sched::grant_caps(a1, a2) {
+                0
+            } else {
+                neg(3)
+            }
+        }
+        S_CAP_REVOKE => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if a2 & !sched::current_caps() != 0 {
+                neg(E_PERM)
+            } else if sched::revoke_caps(a1, a2) {
+                0
+            } else {
+                neg(3)
             }
         }
         S_REG_LOAD => {

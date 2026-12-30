@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{S_CLOSE, S_OPEN, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, exit, klog, pack64, sys};
+use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, exit, klog, pack64, sys};
 
 fn send_record_tx() {
     let payload = b"event=boot-ok\napp=hello\n";
@@ -100,6 +100,31 @@ fn run() -> ! {
         exit(5);
     }
     klog(b"hello: port grant enforced\n");
+    let own = loop {
+        let nm = b"hello";
+        let w = sys(S_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
+        if w > 0 {
+            break w as u64;
+        }
+        sys(S_YIELD, 0, 0, 0);
+    };
+    let capped = sys(S_CAP_GRANT, own, CAP_NET, 0);
+    if capped == 0 {
+        klog(b"hello: grant leaked\n");
+        exit(7);
+    }
+    klog(b"hello: grant capped ok\n");
+    let off = sys(S_CAP_REVOKE, own, CAP_IO, 0);
+    if off < 0 {
+        klog(b"hello: cap revoke failed\n");
+        exit(8);
+    }
+    let still = sys(S_PORT_IN, 0x80, 0, 0);
+    if still >= 0 {
+        klog(b"hello: revoke ignored\n");
+        exit(9);
+    }
+    klog(b"hello: cap revoke ok\n");
     send_record_tx();
     exit(0);
 }

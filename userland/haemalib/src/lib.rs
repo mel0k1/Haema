@@ -35,6 +35,14 @@ pub const S_REG_FETCH: u64 = 31;
 pub const S_REG_PUSH: u64 = 32;
 pub const S_REG_PULL: u64 = 33;
 pub const S_REG_LOAD: u64 = 34;
+pub const S_CAP_GRANT: u64 = 35;
+pub const S_CAP_REVOKE: u64 = 36;
+
+pub const CAP_VFS: u64 = 1 << 0;
+pub const CAP_KLOG: u64 = 1 << 1;
+pub const CAP_IPC: u64 = 1 << 2;
+pub const CAP_NET: u64 = 1 << 3;
+pub const CAP_IO: u64 = 1 << 4;
 
 pub const REPLY_MAGIC: u64 = 0xc0de_c0de_c0de_c0de;
 

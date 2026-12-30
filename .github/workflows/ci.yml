@@ -116,6 +116,8 @@ jobs:
           grep -q "port grant enforced" serial1.log
           grep -q "registry saved" serial1.log
           grep -q "stale fd rejected" serial1.log
+          grep -q "grant capped ok" serial1.log
+          grep -q "cap revoke ok" serial1.log
           grep -q "log file open" serial1.log
           grep -q "lines into /var/log/klog.jsonl" serial1.log
           grep -q "wasm snapshot" serial1.log || true

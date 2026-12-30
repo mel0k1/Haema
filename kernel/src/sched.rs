@@ -269,6 +269,40 @@ pub fn current_caps() -> u64 {
     s.get(cur).caps
 }
 
+pub fn grant_caps(mbox: u64, caps: u64) -> bool {
+    let mut s = SCHED.lock();
+    for i in 0..MAX_TASKS {
+        let mut hit = false;
+        if let Some(t) = s.tasks[i].as_mut() {
+            if t.mbox == mbox {
+                t.caps |= caps;
+                hit = true;
+            }
+        }
+        if hit {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn revoke_caps(mbox: u64, caps: u64) -> bool {
+    let mut s = SCHED.lock();
+    for i in 0..MAX_TASKS {
+        let mut hit = false;
+        if let Some(t) = s.tasks[i].as_mut() {
+            if t.mbox == mbox {
+                t.caps &= !caps;
+                hit = true;
+            }
+        }
+        if hit {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn block_on_mailbox(mbox: u64) {
     BLOCK_SNAP.store(WAKE_SEQ.load(Ordering::SeqCst), Ordering::SeqCst);
     BLOCK_REQ.store(mbox, Ordering::SeqCst);
