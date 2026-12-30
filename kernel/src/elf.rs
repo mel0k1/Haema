@@ -164,6 +164,17 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
             die("segment beyond module");
         }
         let exec = p_flags & 1 != 0;
+        log::puts("elf: seg va=");
+        log::hex64(p_va);
+        log::puts(" flags=");
+        log::hex64(p_flags as u64);
+        log::puts(" exec=");
+        if exec {
+            log::putc(b'1');
+        } else {
+            log::putc(b'0');
+        }
+        log::putc(b'\n');
         log::puts("elf: map seg\n");
         mm::map_user_at_root(root, start_page, (end_page - start_page) / 4096, exec);
         log::puts("elf: map seg ok\n");
