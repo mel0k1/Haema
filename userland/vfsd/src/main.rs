@@ -69,8 +69,8 @@ const JFILE_LBA: u64 = 16494;
 const SFILE_LBA: u64 = 17494;
 const JFILE_MAGIC: u64 = 0x484d_4c4a_3130_3031;
 const SFILE_MAGIC: u64 = 0x484d_4c53_3130_3031;
-const JFILE_SECTORS: u64 = 1000;
-const SFILE_SECTORS: u64 = 1000;
+const JFILE_SECTORS: usize = 1000;
+const SFILE_SECTORS: usize = 1000;
 
 static mut FD_USED: [bool; MAX_FD] = [false; MAX_FD];
 static mut FD_GEN: [u64; MAX_FD] = [0; MAX_FD];
@@ -482,10 +482,10 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
             FD_FSIZE[i] = 0;
             FD_POS[i] = 0;
             if kind == KIND_LINS {
-                FD_DIROFF[i] = SFILE_SECTORS;
+                FD_DIROFF[i] = SFILE_SECTORS as usize;
             }
             if kind == KIND_LINJ {
-                FD_DIROFF[i] = JFILE_SECTORS;
+                FD_DIROFF[i] = JFILE_SECTORS as usize;
             }
             if kind == KIND_LINJ {
                 let mut got = 0usize;
@@ -682,7 +682,7 @@ fn handle_write(m: &[u64; 5]) -> (u64, u64) {
             let magic = FD_MAGIC[i];
             let want = m[3] as usize;
             let nsect = ((want + 511) / 512) as u64;
-            if nsect as usize + 1 > FD_DIROFF[i] {
+            if nsect + 1 > FD_DIROFF[i] {
                 return (0, E_IO);
             }
             core::ptr::write_bytes(FS_SEC.as_mut_ptr(), 0, 512);
