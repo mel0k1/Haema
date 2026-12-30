@@ -479,6 +479,12 @@ fn handle_open(m: &[u64; 5]) -> (u64, u64) {
             FD_CLUSTER[i] = 0;
             FD_FSIZE[i] = 0;
             FD_POS[i] = 0;
+            if kind == KIND_LINS {
+                FD_DIROFF[i] = SFILE_SECTORS;
+            }
+            if kind == KIND_LINJ {
+                FD_DIROFF[i] = JFILE_SECTORS;
+            }
             if kind == KIND_LINJ {
                 let mut got = 0usize;
                 if blk_read(base, 1, FS_SEC.as_mut_ptr()) {
