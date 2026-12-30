@@ -143,6 +143,7 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
         die("bad program headers");
     }
     let root = mm::new_user_root();
+    log::puts("elf: root ok\n");
     for i in 0..phnum {
         let ph = unsafe { img.add((phoff + i * PH_SIZE) as usize) };
         let p_type = unsafe { rd32(ph, 0) };
@@ -163,7 +164,9 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
             die("segment beyond module");
         }
         let exec = p_flags & 1 != 0;
+        log::puts("elf: map seg\n");
         mm::map_user_at_root(root, start_page, (end_page - start_page) / 4096, exec);
+        log::puts("elf: map seg ok\n");
         let hh = mm::hhdm_off();
         let mut page = start_page;
         while page < end_page {
@@ -187,10 +190,13 @@ pub(crate) fn spawn_image(idx: u64, caps: u64) -> u64 {
             page += 4096;
         }
     }
+    log::puts("elf: segs copied\n");
     let ustack = mm::USER_STACK_BASE;
     mm::map_user_at_root(root, ustack, mm::USTACK_PAGES, false);
     if idx == 0 {
+        log::puts("elf: window init\n");
         mm::window_init(root);
+        log::puts("elf: window ok\n");
     }
     let id = sched::spawn_user(entry, ustack + mm::USTACK_PAGES * 4096, caps, idx, root);
     if idx < MOD_NAMES.len() as u64 {
