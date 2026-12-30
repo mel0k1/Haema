@@ -68,6 +68,10 @@ jobs:
           echo "$P/bin" >> $GITHUB_PATH
       - name: build kernel elf
         run: make boot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haema-elf
+          path: build/haema.elf
       - name: build iso
         run: |
           sudo apt-get update
