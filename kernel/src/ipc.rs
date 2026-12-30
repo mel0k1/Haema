@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use crate::sched;
 
 pub const WORDS: usize = 5;
@@ -8,7 +9,6 @@ pub struct Message {
 }
 
 const CAP: usize = 128;
-pub const MAX_BOXES: usize = 8;
 pub const REPLY_TAG: u64 = 1 << 63;
 
 pub struct Mailbox {
@@ -45,15 +45,15 @@ impl Mailbox {
 }
 
 pub struct Ipc {
-    boxes: [Mailbox; MAX_BOXES],
-    used: [bool; MAX_BOXES],
-    epoch: [u32; MAX_BOXES],
+    boxes: Vec<Mailbox>,
+    used: Vec<bool>,
+    epoch: Vec<u32>,
 }
 
 static IPC: spin::Mutex<Ipc> = spin::Mutex::new(Ipc {
-    boxes: [Mailbox::EMPTY; MAX_BOXES],
-    used: [false; MAX_BOXES],
-    epoch: [0; MAX_BOXES],
+    boxes: Vec::new(),
+    used: Vec::new(),
+    epoch: Vec::new(),
 });
 
 fn handle_of(k: usize, epoch: u32) -> u64 {
@@ -62,7 +62,7 @@ fn handle_of(k: usize, epoch: u32) -> u64 {
 
 fn decode(id: u64) -> Option<usize> {
     let raw = (id & 0xFFFF_FFFF) as usize;
-    if raw == 0 || raw > MAX_BOXES {
+    if raw == 0 {
         return None;
     }
     Some(raw - 1)
@@ -74,7 +74,7 @@ fn open_slot(ipc: &Ipc, id: u64, k: usize) -> bool {
 
 pub fn create() -> u64 {
     let mut ipc = IPC.lock();
-    for k in 0..MAX_BOXES {
+    for k in 0..ipc.used.len() {
         if !ipc.used[k] {
             ipc.used[k] = true;
             ipc.boxes[k].head = 0;
@@ -82,7 +82,10 @@ pub fn create() -> u64 {
             return handle_of(k, ipc.epoch[k]);
         }
     }
-    0
+    ipc.boxes.push(Mailbox::EMPTY);
+    ipc.used.push(true);
+    ipc.epoch.push(0);
+    handle_of(ipc.used.len() - 1, 0)
 }
 
 pub fn destroy(id: u64) {

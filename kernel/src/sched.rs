@@ -1,5 +1,6 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use alloc::vec::Vec;
 use crate::cpu;
 use crate::halt;
 use crate::ipc;
@@ -15,8 +16,7 @@ static WAKE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const STACK_PAGES: u64 = 16;
 const FRAME_SLOTS: usize = 22;
-const MAX_TASKS: usize = 8;
-const QUEUE_CAP: usize = 64;
+const QUEUE_CAP: usize = 256;
 const PENDING_CAP: usize = 512;
 
 const USER_CS: u64 = 0x33;
@@ -43,25 +43,23 @@ const DEAD: u8 = 3;
 const NO_MOD: u64 = u64::MAX;
 
 pub struct Scheduler {
-    tasks: [Option<Task>; MAX_TASKS],
+    tasks: Vec<Option<Box<Task>>>,
     queue: [u64; QUEUE_CAP],
     qhead: usize,
     qtail: usize,
-    wait_mbox: [u64; MAX_TASKS],
+    wait_mbox: Vec<u64>,
     current: u64,
-    next_id: u64,
 }
 
 impl Scheduler {
     const fn new() -> Scheduler {
         Scheduler {
-            tasks: [const { None }; MAX_TASKS],
+            tasks: Vec::new(),
             queue: [0; QUEUE_CAP],
             qhead: 0,
             qtail: 0,
-            wait_mbox: [0; MAX_TASKS],
+            wait_mbox: Vec::new(),
             current: 0,
-            next_id: 1,
         }
     }
 
@@ -81,7 +79,7 @@ impl Scheduler {
 
     fn get(&mut self, id: u64) -> &mut Task {
         let i = (id - 1) as usize;
-        match &mut self.tasks[i] {
+        match self.tasks.get_mut(i).and_then(|t| t.as_mut()) {
             Some(t) => t,
             None => {
                 log::puts("sched: no task ");
@@ -95,17 +93,27 @@ impl Scheduler {
 
 static SCHED: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler::new());
 
+pub fn task_count() -> u64 {
+    let s = SCHED.lock();
+    s.tasks.len() as u64
+}
+
 fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64, mod_idx: u64) -> u64 {
     let mut s = SCHED.lock();
     let mut i = None;
-    for k in 0..MAX_TASKS {
+    for k in 0..s.tasks.len() {
         if s.tasks[k].is_none() {
             i = Some(k);
             break;
         }
     }
-    let Some(i) = i else {
-        return 0;
+    let i = match i {
+        Some(i) => i,
+        None => {
+            s.tasks.push(None);
+            s.wait_mbox.push(0);
+            s.tasks.len() - 1
+        }
     };
     let id = (i + 1) as u64;
     let stack = mm::alloc_stack(STACK_PAGES);
@@ -113,7 +121,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
     let base = top - (FRAME_SLOTS as u64 * 8);
     unsafe { build_frame(base, entry, ss, rsp, cs, rflags) };
     let mbox = ipc::create();
-    s.tasks[i] = Some(Task {
+    s.tasks[i] = Some(Box::new(Task {
         state: READY,
         ctx: base,
         kstack: top,
@@ -124,7 +132,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
         pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
         pending_len: 0,
         reply: None,
-    });
+    }));
     s.push(id);
     id
 }
@@ -200,8 +208,8 @@ pub fn dispatch() -> ! {
 }
 
 pub fn task_caps(id: u64) -> u64 {
-    let i = (id - 1) as usize;
     let mut s = SCHED.lock();
+    let i = (id - 1) as usize;
     match s.tasks[i].as_ref() {
         Some(t) => t.caps,
         None => 0,
@@ -271,7 +279,7 @@ pub fn current_caps() -> u64 {
 
 pub fn grant_caps(mbox: u64, caps: u64) -> bool {
     let mut s = SCHED.lock();
-    for i in 0..MAX_TASKS {
+    for i in 0..s.tasks.len() {
         let mut hit = false;
         if let Some(t) = s.tasks[i].as_mut() {
             if t.mbox == mbox {
@@ -288,7 +296,7 @@ pub fn grant_caps(mbox: u64, caps: u64) -> bool {
 
 pub fn revoke_caps(mbox: u64, caps: u64) -> bool {
     let mut s = SCHED.lock();
-    for i in 0..MAX_TASKS {
+    for i in 0..s.tasks.len() {
         let mut hit = false;
         if let Some(t) = s.tasks[i].as_mut() {
             if t.mbox == mbox {
@@ -316,7 +324,7 @@ pub fn note_wake() {
 pub fn wake_mailbox(mbox: u64) {
     let mut s = SCHED.lock();
     let mut i = 0usize;
-    while i < MAX_TASKS {
+    while i < s.wait_mbox.len() {
         if s.wait_mbox[i] == mbox {
             let id = (i + 1) as u64;
             let state = s.get(id).state;
@@ -334,7 +342,7 @@ pub fn deliver_reply(mbox: u64, m: crate::ipc::Message) -> bool {
         return false;
     }
     let mut s = SCHED.lock();
-    for i in 0..MAX_TASKS {
+    for i in 0..s.tasks.len() {
         let mut hit = false;
         let mut wake = false;
         if let Some(t) = s.tasks[i].as_mut() {

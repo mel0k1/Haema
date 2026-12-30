@@ -91,6 +91,9 @@ pub fn spawn_all() {
     log::puts(" kjournal task ");
     log::dec64(kjournal);
     log::putc(b'\n');
+    log::puts("elf: tasks ");
+    log::dec64(sched::task_count());
+    log::putc(b'\n');
 }
 
 fn die(msg: &str) -> ! {
