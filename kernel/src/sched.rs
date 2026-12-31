@@ -552,7 +552,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
             match s.tasks[i].as_ref() {
                 Some(t) => {
                     let cr2 = x86_64::registers::control::Cr2::read().map(|a| a.as_u64()).unwrap_or(0);
-                    let mut msg: [u8; 96] = [0; 96];
+                    let mut msg: [u8; 128] = [0; 128];
                     let mut mp = 0usize;
                     for ch in b"supervisor: task " {
                         msg[mp] = *ch;
