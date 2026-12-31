@@ -44,6 +44,7 @@ pub const S_REG_LOAD: u64 = 34;
 pub const S_CAP_GRANT: u64 = 35;
 pub const S_CAP_REVOKE: u64 = 36;
 pub const S_PAGE_SEND: u64 = 37;
+pub const S_PAGE_MAP: u64 = 38;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -616,34 +617,35 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     } else {
                         let rva = mm::PAGE_IN_BASE + slot * 4096;
                         let sender = mm::current_root();
-                        let mut k = 0u64;
-                        while k < a3 {
-                            mm::map_phys_at_user(recv_root, rva + k * 4096, phys[k as usize]);
-                            k += 1;
-                        }
-                        mm::shared_page_map(sender, recv_root, rva, a3);
-                        log::puts_raw("pagesend recv=0x");
-                        log::hex_raw(recv_root);
-                        log::puts_raw(" slot=");
-                        log::dec_raw(slot);
-                        log::puts_raw(" phys=0x");
-                        log::hex_raw(phys[0]);
-                        log::puts_raw(" back=0x");
-                        log::hex_raw(mm::translate_at(recv_root, rva));
-                        log::rawc(b'\n');
+                        mm::shared_page_map(sender, recv_root, rva, a3, phys[0]);
                         let msg = crate::ipc::Message {
-                            words: [WIRE_PAGE, a3, slot, sched::current_mbox(), 0],
+                            words: [WIRE_PAGE, phys[0], a3, slot, sched::current_mbox()],
                         };
-                        let sent = crate::ipc::send(a1, msg);
-                        log::puts_raw(" postsend walk=0x");
-                        log::hex_raw(mm::translate_at(recv_root, rva));
-                        log::rawc(b'\n');
-                        if sent {
+                        if crate::ipc::send(a1, msg) {
                             0
                         } else {
                             neg(E_BUSY)
                         }
                     }
+                }
+            }
+        }
+        S_PAGE_MAP => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if a1 >= mm::PAGE_IN_SLOTS || a2 == 0 {
+                neg(E_INVAL)
+            } else {
+                let (va, pages) = mm::shared_page_lookup(mm::current_root(), a1, a2);
+                if va == 0 {
+                    neg(E_INVAL)
+                } else {
+                    let mut k = 0u64;
+                    while k < pages {
+                        mm::map_phys_at_user(mm::current_root(), va + k * 4096, a2 + k * 4096);
+                        k += 1;
+                    }
+                    pages
                 }
             }
         }

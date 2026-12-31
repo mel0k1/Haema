@@ -29,7 +29,7 @@ static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
 static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
 static ROOT_PCIDS: spin::Mutex<Vec<(u64, u64)>> = spin::Mutex::new(Vec::new());
 static PCID_NEXT: AtomicU64 = AtomicU64::new(2);
-static SHARED_MAPS: spin::Mutex<Vec<(u64, u64, u64, u64)>> = spin::Mutex::new(Vec::new());
+static SHARED_MAPS: spin::Mutex<Vec<(u64, u64, u64, u64, u64)>> = spin::Mutex::new(Vec::new());
 
 pub const WINDOW_VA: u64 = 0xffff_b000_0000_0000;
 pub const WINDOW_PAGES: usize = 32;
@@ -282,7 +282,7 @@ pub fn map_phys_at_user(root: u64, va: u64, phys: u64) {
     paging::map_phys_at_user(root, va, phys);
 }
 
-pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64) {
+pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64, phys0: u64) {
     let mut maps = SHARED_MAPS.lock();
     let mut i = 0;
     while i < maps.len() {
@@ -292,14 +292,25 @@ pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64) {
             i += 1;
         }
     }
-    maps.push((sender, recv, va, pages));
+    maps.push((sender, recv, va, pages, phys0));
+}
+
+pub fn shared_page_lookup(recv: u64, slot: u64, phys0: u64) -> (u64, u64) {
+    let va = PAGE_IN_BASE + slot * 4096;
+    let maps = SHARED_MAPS.lock();
+    for m in maps.iter() {
+        if m.1 == recv && m.2 == va && m.4 == phys0 {
+            return (va, m.3);
+        }
+    }
+    (0, 0)
 }
 
 fn shared_drop_sender(root: u64) {
     let mut maps = SHARED_MAPS.lock();
     let mut i = 0;
     while i < maps.len() {
-        let (sr, rr, va, pages) = maps[i];
+        let (sr, rr, va, pages, _) = maps[i];
         if sr == root {
             let mut k = 0u64;
             while k < pages {
@@ -318,7 +329,7 @@ fn shared_drop_sender(root: u64) {
 
 pub fn free_user_tree(root: u64) {
     shared_drop_sender(root);
-    SHARED_MAPS.lock().retain(|(_, rr, _, _)| *rr != root);
+    SHARED_MAPS.lock().retain(|(_, rr, _, _, _)| *rr != root);
     paging::free_user_tree(root);
     if paging::pcid_on() {
         ROOT_PCIDS.lock().retain(|(r, _)| *r != root);
