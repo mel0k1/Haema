@@ -420,18 +420,6 @@ pub fn set_sysnum(num: u64) {
     s.get(cur).sysnum = num;
 }
 
-pub fn current_sysnum() -> u64 {
-    let mut s = SCHED.lock();
-    let cur = s.current;
-    if cur == 0 {
-        return 0;
-    }
-    match s.tasks[(cur - 1) as usize].as_ref() {
-        Some(t) => t.sysnum,
-        None => 0,
-    }
-}
-
 fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
     let cur = s.current;
     if cur == 0 {
