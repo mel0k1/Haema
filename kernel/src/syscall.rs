@@ -125,7 +125,11 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 let off = mm::window_run_for(sched::current_mbox());
                 let n = vfs_roundtrip(2, a1, mm::WINDOW_VA + off, a3);
                 if n > a3 {
-                    log::puts_raw("read over\n");
+                    log::puts_raw("read over n=");
+                    log::dec_raw(n);
+                    log::puts_raw(" a3=");
+                    log::dec_raw(a3);
+                    log::rawc(b'\n');
                 }
                 let ni = n as i64;
                 let n = if ni > 0 && n > a3 { a3 } else { n };
