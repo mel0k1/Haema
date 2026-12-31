@@ -16,6 +16,13 @@ let table: [7]u64 = [
 	0x0020fb0000000000,
 ];
 
+let ap_gd = gdt_ptr { limit = 55, base = 0 };
+
+export fn gdt_base() uintptr = {
+        ap_gd.base = &table: uintptr: u64;
+        return &ap_gd: uintptr;
+};
+
 export fn init_gdt() void = {
         const top = (&ist_stack: uintptr: u64 + len(ist_stack): u64) & ~15u64;
         tss_data.rsp0 = top;

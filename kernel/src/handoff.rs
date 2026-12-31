@@ -19,6 +19,7 @@ pub struct Handoff {
     kernel_file_size: u64,
     smp_cpus_ptr: u64,
     idt_ptr: u64,
+    gdt_ptr: u64,
 }
 
 #[repr(C)]
@@ -137,6 +138,10 @@ impl Handoff {
 
     pub fn idt_ptr(&self) -> u64 {
         self.idt_ptr
+    }
+
+    pub fn gdt_ptr(&self) -> u64 {
+        self.gdt_ptr
     }
 
     pub fn fb_addr(&self) -> u64 {

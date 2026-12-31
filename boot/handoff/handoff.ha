@@ -17,6 +17,7 @@ export type info = struct {
 	kernel_file_size: u64,
 	smp_cpus_ptr: uintptr,
 	idt_ptr: uintptr,
+	gdt_ptr: uintptr,
 };
 
 @symbol("haema_main") fn haema_main(h: *info) never;

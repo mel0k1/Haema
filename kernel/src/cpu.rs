@@ -127,36 +127,6 @@ pub fn enter_task(kstack: u64) {
     }
 }
 
-pub fn ap_gdt() {
-    static mut GDT_AP: [u64; 8] = [
-        0,
-        0x00af9a000000ffff,
-        0x00cf92000000ffff,
-        0,
-        0,
-        0x0040f3000000ffff,
-        0x0020f3000000ffff,
-        0,
-    ];
-    unsafe {
-        let p = core::ptr::addr_of!(GDT_AP) as *const u64;
-        let gd = [63u64, p as u64];
-        core::arch::asm!(
-            "lgdt [rax]",
-            in("rax") gd.as_ptr() as u64,
-            options(nostack)
-        );
-        crate::log::puts_raw("smp: ap lgdt\n");
-        core::arch::asm!(
-            "mov ax, 0x10",
-            "mov ds, ax",
-            "mov es, ax",
-            "mov ss, ax",
-            options(nostack)
-        );
-        crate::log::puts_raw("smp: ap segs\n");
-    }
-}
 
 #[unsafe(naked)]
 #[unsafe(no_mangle)]

@@ -4,9 +4,11 @@ use crate::handoff::Handoff;
 use crate::log;
 
 static IDT: AtomicU64 = AtomicU64::new(0);
+static GDT: AtomicU64 = AtomicU64::new(0);
 
 pub fn start(info: &Handoff) {
     IDT.store(info.idt_ptr(), Ordering::Relaxed);
+    GDT.store(info.gdt_ptr(), Ordering::Relaxed);
     let resp = info.smp_cpus_ptr();
     if resp == 0 {
         log::puts_raw("smp: none\n");
