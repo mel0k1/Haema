@@ -622,6 +622,15 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                             k += 1;
                         }
                         mm::shared_page_map(sender, recv_root, rva, a3);
+                        log::puts_raw("pagesend recv=0x");
+                        log::hex_raw(recv_root);
+                        log::puts_raw(" slot=");
+                        log::dec_raw(slot);
+                        log::puts_raw(" phys=0x");
+                        log::hex_raw(phys[0]);
+                        log::puts_raw(" back=0x");
+                        log::hex_raw(mm::translate_at(recv_root, rva));
+                        log::rawc(b'\n');
                         let msg = crate::ipc::Message {
                             words: [WIRE_PAGE, a3, slot, sched::current_mbox(), 0],
                         };
