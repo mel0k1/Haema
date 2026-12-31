@@ -245,10 +245,11 @@ pub fn pcid_supported() -> bool {
     unsafe {
         core::arch::asm!(
             "push rbx",
+            "mov eax, 1",
             "cpuid",
             "pop rbx",
-            inout("eax") const 1 => _,
             out("ecx") c,
+            lateout("eax") _,
             lateout("edx") _,
             options(nomem, nostack)
         );
