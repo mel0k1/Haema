@@ -298,17 +298,6 @@ pub fn invpcid_all() {
     }
 }
 
-pub fn invpcid_addr(pcid: u64, va: u64) {
-    let desc = [(va & !4095) | (pcid & 0xfff), 0u64];
-    unsafe {
-        core::arch::asm!(
-            "mov rax, 0",
-            "invpcid rax, [rcx]",
-            in("rcx") desc.as_ptr() as u64,
-            options(nostack)
-        );
-    }
-}
 
 pub fn unmap_page_at(root: u64, va: u64) {
     let hh = HH.load(Ordering::Relaxed);
