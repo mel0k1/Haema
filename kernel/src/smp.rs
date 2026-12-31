@@ -30,7 +30,7 @@ pub fn start(info: &Handoff) {
         log::puts_raw("smp: none\n");
         return;
     }
-    let mut armed = 0u64;
+    let mut aps = 0u64;
     let mut i = 0u64;
     while i < count {
         let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
@@ -40,21 +40,17 @@ pub fn start(info: &Handoff) {
         }
         let lapic = unsafe { ((c + 4) as *const u32).read_volatile() };
         if lapic != 0 {
-            unsafe {
-                ((c + 24) as *mut u64).write_volatile(armed);
-                ((c + 16) as *mut u64).write_volatile(haema_ap_entry as *const () as usize as u64);
-            }
-            armed += 1;
+            aps += 1;
         }
         i += 1;
     }
     let mut msg: [u8; 32] = [0; 32];
     let mut mp = 0usize;
-    for ch in b"smp: armed " {
+    for ch in b"smp: aps " {
         msg[mp] = *ch;
         mp += 1;
     }
-    mp += crate::sched::put_dec_buf(armed, &mut msg[mp..]);
+    mp += crate::sched::put_dec_buf(aps, &mut msg[mp..]);
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
