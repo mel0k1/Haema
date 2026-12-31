@@ -3,6 +3,36 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::log;
 
+#[repr(C, align(16))]
+pub struct TssData {
+    pub r0: u32,
+    pub rsp0: u64,
+    pub rsp1: u64,
+    pub rsp2: u64,
+    pub r1: u64,
+    pub ist: [u64; 7],
+    pub r2: u64,
+    pub iopb: u16,
+}
+
+impl TssData {
+    pub const fn new() -> Self {
+        TssData {
+            r0: 0,
+            rsp0: 0,
+            rsp1: 0,
+            rsp2: 0,
+            r1: 0,
+            ist: [0; 7],
+            r2: 0,
+            iopb: 103,
+        }
+    }
+}
+
+static TSS_AP: [TssData; 8] = [const { TssData::new() }; 8];
+static GDT_AP: [[u64; 7]; 8] = [[0; 7]; 8];
+
 #[repr(C)]
 #[allow(dead_code)]
 pub struct CpuArea {
@@ -94,6 +124,36 @@ pub fn ap_init(idx: u64) {
             options(nostack)
         );
     }
+    let tb = &TSS_AP[idx as usize] as *const TssData as u64;
+    let b = tb & !15u64;
+    let e = 103u64
+        | ((b & 0xffff) << 16)
+        | (((b >> 16) & 0xff) << 32)
+        | (0x89 << 40)
+        | (((b >> 24) & 0xff) << 56);
+    let g = &GDT_AP[idx as usize] as *mut [u64; 7] as *mut u64;
+    unsafe {
+        g.add(1).write_volatile(0x00209a0000000000);
+        g.add(2).write_volatile(0x0000920000000000);
+        g.add(3).write_volatile(e);
+        g.add(4).write_volatile(b >> 32);
+        g.add(5).write_volatile(0x0020f30000000000);
+        g.add(6).write_volatile(0x0020fb0000000000);
+    }
+    let gd = [55u64, g as u64];
+    unsafe {
+        core::arch::asm!(
+            "lgdt [rax]",
+            "ltr ax",
+            "mov ax, 0x10",
+            "mov ds, ax",
+            "mov es, ax",
+            "mov ss, ax",
+            "cli",
+            in("rax") gd.as_ptr() as u64,
+            options(nostack)
+        );
+    }
 }
 
 pub fn cur_idx() -> u64 {
@@ -122,8 +182,15 @@ pub fn enter_task(kstack: u64) {
     unsafe {
         core::arch::asm!("mov qword ptr gs:8, {}", in(reg) kstack, options(nomem, nostack));
     }
-    if cur_idx() == 0 {
+    let i = cur_idx();
+    if i == 0 {
         unsafe { arch_set_rsp0(kstack) };
+    } else {
+        unsafe {
+            (&TSS_AP[i as usize] as *const TssData as *mut u64)
+                .add(1)
+                .write_volatile(kstack);
+        }
     }
 }
 
