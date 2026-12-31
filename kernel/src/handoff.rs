@@ -134,9 +134,6 @@ impl Handoff {
         self.smp_cpus_ptr
     }
 
-    pub fn smp_cpu_count(&self) -> u64 {
-        self.smp_cpu_count
-    }
 
     pub fn idt_ptr(&self) -> u64 {
         self.idt_ptr
