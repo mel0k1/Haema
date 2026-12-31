@@ -36,8 +36,8 @@ pub fn start(info: &Handoff) {
             i += 1;
             continue;
         }
-        let flags = unsafe { ((c + 16) as *const u64).read_volatile() };
-        if flags & 1 == 0 {
+        let lapic = unsafe { ((c + 4) as *const u32).read_volatile() };
+        if lapic != 0 {
             unsafe {
                 ((c + 24) as *mut u64).write_volatile(armed);
                 ((c + 16) as *mut u64).write_volatile(haema_ap_entry as *const () as usize as u64);
