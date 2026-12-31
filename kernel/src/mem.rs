@@ -6,7 +6,13 @@ use crate::log;
 pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     let d = dest as u64;
     if d >= 0x4000_0000 && d < 0x6800_0000 {
-        log::puts_raw("ucopy ");
+        log::puts_raw("ucopy t=");
+        log::dec_raw(crate::sched::current_id());
+        log::puts_raw(" s=");
+        log::dec_raw(crate::sched::current_sysnum());
+        log::puts_raw(" d=0x");
+        log::hex_raw(d);
+        log::puts_raw(" n=");
         log::dec_raw(n as u64);
         log::rawc(b'\n');
     }
