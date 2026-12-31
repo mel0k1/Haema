@@ -278,7 +278,7 @@ arch.fault_err:
         jz 1f
         movq %rsp, %rdi
         call haema_pfault
-        addq $8, %rsp
+        addq $16, %rsp
         iretq
 1:
         movq (%rsp), %rdi

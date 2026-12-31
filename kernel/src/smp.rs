@@ -10,7 +10,11 @@ pub fn start(info: &Handoff) {
     let arr = info.smp_cpus_ptr();
     let n = info.smp_cpu_count();
     if arr == 0 || n == 0 {
-        log::puts_raw("smp: none\n");
+        log::puts_raw("smp: none ptr=");
+        log::hex_raw(arr);
+        log::puts_raw(" n=");
+        log::dec_raw(n);
+        log::rawc(b'\n');
         return;
     }
     let mut armed = 0u64;
