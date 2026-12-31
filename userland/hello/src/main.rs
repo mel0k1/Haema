@@ -8,7 +8,7 @@ use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PA
 #[repr(C, align(4096))]
 struct TxPage([u8; 4096]);
 
-static TXP: TxPage = TxPage([0; 4096]);
+static mut TXP: TxPage = TxPage([0; 4096]);
 
 fn page_test() {
     unsafe {
