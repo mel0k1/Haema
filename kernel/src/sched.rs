@@ -569,6 +569,17 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
                         mp += 1;
                     }
                     mp += put_dec_buf(cr2, &mut msg[mp..]);
+                    for ch in b" cr3=0x" {
+                        msg[mp] = *ch;
+                        mp += 1;
+                    }
+                    let cur_cr3 = x86_64::registers::control::Cr3::read().0.start_address().as_u64();
+                    let mut hp = 16usize;
+                    while hp > 0 {
+                        hp -= 1;
+                        msg[mp] = b"0123456789abcdef"[((cur_cr3 >> (hp * 4)) & 0xf) as usize];
+                        mp += 1;
+                    }
                     msg[mp] = b'\n';
                     mp += 1;
                     log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });

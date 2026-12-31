@@ -241,17 +241,16 @@ pub fn cr3_write_raw(v: u64) {
 }
 
 pub fn pcid_supported() -> bool {
-    let a: u32;
     let c: u32;
     unsafe {
         core::arch::asm!(
             "push rbx",
             "cpuid",
             "pop rbx",
-            inout("eax") 1u32 => a,
+            inout("eax") const 1 => _,
             out("ecx") c,
             lateout("edx") _,
-            options(nomem, nostack, preserves_flags)
+            options(nomem, nostack)
         );
     }
     c & (1 << 17) != 0
