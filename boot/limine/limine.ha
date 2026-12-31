@@ -77,7 +77,7 @@ type smp_response = struct {
         revision: u64,
         flags: u64,
         cpu_count: u64,
-        cpus: nullable *[*]*smp_cpu,
+        cpus: *[*]*smp_cpu,
 };
 
 @symbol("limine.hhdm_request") const hhdm_request: request;
@@ -198,11 +198,8 @@ export fn collect() handoff::info = {
         };
         let aps = 0u64;
         let cpus_ptr = 0: uintptr;
-        if (sm.cpus is null) {
-                die("limine: no smp cpus");
-        };
         if (sm.cpu_count > 0) {
-                const carr = (sm.cpus as *[*]*smp_cpu);
+                const carr = sm.cpus;
                 cpus_ptr = (carr as uintptr);
                 for (let i = 0u64; i < sm.cpu_count; i += 1) {
                         const c = carr[i];
