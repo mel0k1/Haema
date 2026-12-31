@@ -273,6 +273,43 @@ pub fn invpcid_all() {
     }
 }
 
+pub fn invpcid_addr(pcid: u64, va: u64) {
+    let desc = [(va & !4095) | (pcid & 0xfff), 0u64];
+    unsafe {
+        core::arch::asm!(
+            "mov rax, 0",
+            "invpcid rax, [rcx]",
+            in("rcx") desc.as_ptr() as u64,
+            options(nostack)
+        );
+    }
+}
+
+pub fn unmap_page_at(root: u64, va: u64) {
+    let hh = HH.load(Ordering::Relaxed);
+    let i4 = ((va >> 39) & 0x1ff) as usize;
+    let i3 = ((va >> 30) & 0x1ff) as usize;
+    let i2 = ((va >> 21) & 0x1ff) as usize;
+    let i1 = ((va >> 12) & 0x1ff) as usize;
+    let read = |phys: u64, idx: usize| -> Option<u64> {
+        let e = unsafe { ((phys + hh) as *const u64).add(idx).read_volatile() };
+        if e & 1 == 0 {
+            return None;
+        }
+        Some(e & 0x000f_ffff_ffff_f000)
+    };
+    let Some(l3) = read(root, i4) else {
+        return;
+    };
+    let Some(l2) = read(l3, i3) else {
+        return;
+    };
+    let Some(l1) = read(l2, i2) else {
+        return;
+    };
+    unsafe { ((l1 + hh) as *mut u64).add(i1).write_volatile(0) };
+}
+
 pub fn rdtsc() -> u64 {
     let lo: u32;
     let hi: u32;

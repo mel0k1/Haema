@@ -17,6 +17,8 @@ pub const STACK_BASE: u64 = 0xffff_a800_0000_0000;
 pub const USER_CODE_BASE: u64 = 0x0000_0000_4000_0000;
 pub const USER_STACK_BASE: u64 = 0x0000_0000_6000_0000;
 pub const USER_TOP: u64 = 0x0000_0000_6800_0000;
+pub const PAGE_IN_BASE: u64 = 0x0000_0000_5000_0000;
+pub const PAGE_IN_SLOTS: u64 = 64;
 pub const USER_WINDOW: u64 = 0x0000_0000_0100_0000;
 pub const USTACK_PAGES: u64 = 16;
 
@@ -27,6 +29,7 @@ static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
 static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
 static ROOT_PCIDS: spin::Mutex<Vec<(u64, u64)>> = spin::Mutex::new(Vec::new());
 static PCID_NEXT: AtomicU64 = AtomicU64::new(2);
+static SHARED_MAPS: spin::Mutex<Vec<(u64, u64, u64, u64)>> = spin::Mutex::new(Vec::new());
 
 pub const WINDOW_VA: u64 = 0xffff_b000_0000_0000;
 pub const WINDOW_PAGES: usize = 32;
@@ -271,7 +274,51 @@ pub fn load_root(root: u64) {
     }
 }
 
+pub fn current_root() -> u64 {
+    CUR_ROOT.load(Ordering::Relaxed)
+}
+
+pub fn map_phys_at_user(root: u64, va: u64, phys: u64) {
+    paging::map_phys_at_user(root, va, phys);
+}
+
+pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64) {
+    let mut maps = SHARED_MAPS.lock();
+    let mut i = 0;
+    while i < maps.len() {
+        if maps[i].1 == recv && maps[i].2 == va {
+            maps.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    maps.push((sender, recv, va, pages));
+}
+
+fn shared_drop_sender(root: u64) {
+    let mut maps = SHARED_MAPS.lock();
+    let mut i = 0;
+    while i < maps.len() {
+        let (sr, rr, va, pages) = maps[i];
+        if sr == root {
+            let mut k = 0u64;
+            while k < pages {
+                paging::unmap_page_at(rr, va + k * 4096);
+                if paging::pcid_on() {
+                    paging::invpcid_addr(pcid_of(rr), va + k * 4096);
+                }
+                k += 1;
+            }
+            maps.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 pub fn free_user_tree(root: u64) {
+    shared_drop_sender(root);
+    SHARED_MAPS.lock().retain(|(_, rr, _, _)| *rr != root);
     paging::free_user_tree(root);
     if paging::pcid_on() {
         ROOT_PCIDS.lock().retain(|(r, _)| *r != root);

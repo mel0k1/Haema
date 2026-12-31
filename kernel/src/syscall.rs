@@ -43,6 +43,7 @@ pub const S_REG_PULL: u64 = 33;
 pub const S_REG_LOAD: u64 = 34;
 pub const S_CAP_GRANT: u64 = 35;
 pub const S_CAP_REVOKE: u64 = 36;
+pub const S_PAGE_SEND: u64 = 37;
 
 
 const J_SNAP_MAX: u64 = 131072;
@@ -63,6 +64,7 @@ const E_IO: u64 = 6;
 const KLOG_MAX: u64 = 4096;
 const PATH_MAX: u64 = 256;
 const IO_MAX: u64 = 131072;
+const WIRE_PAGE: u64 = 0x9a6e_0001;
 
 
 fn neg(e: u64) -> u64 {
@@ -585,6 +587,51 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 0
             } else {
                 neg(3)
+            }
+        }
+        S_PAGE_SEND => {
+            if sched::current_caps() & CAP_IPC == 0 {
+                neg(E_PERM)
+            } else if a3 == 0 || a3 > 8 || !mm::user_range_ok(a2, a3 * 4096) {
+                neg(E_INVAL)
+            } else {
+                let mut phys = [0u64; 8];
+                let mut bad = false;
+                let mut i = 0u64;
+                while i < a3 {
+                    let p = mm::translate_at(mm::current_root(), a2 + i * 4096);
+                    if p == 0 {
+                        bad = true;
+                        break;
+                    }
+                    phys[i as usize] = p & !4095;
+                    i += 1;
+                }
+                if bad {
+                    neg(E_INVAL)
+                } else {
+                    let (recv_root, slot) = sched::page_target(a1);
+                    if recv_root == 0 {
+                        neg(E_INVAL)
+                    } else {
+                        let rva = mm::PAGE_IN_BASE + slot * 4096;
+                        let sender = mm::current_root();
+                        let mut k = 0u64;
+                        while k < a3 {
+                            mm::map_phys_at_user(recv_root, rva + k * 4096, phys[k as usize]);
+                            k += 1;
+                        }
+                        mm::shared_page_map(sender, recv_root, rva, a3);
+                        let msg = crate::ipc::Message {
+                            words: [WIRE_PAGE, a3, slot, sched::current_mbox(), 0],
+                        };
+                        if crate::ipc::send(a1, msg) {
+                            0
+                        } else {
+                            neg(E_BUSY)
+                        }
+                    }
+                }
             }
         }
         S_REG_LOAD => {

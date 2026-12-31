@@ -32,6 +32,7 @@ pub struct Task {
     pub caps: u64,
     pub sysc: bool,
     pub sysnum: u64,
+    pub page_next: u64,
     pub mod_idx: u64,
     pub root: u64,
     pub pending: [crate::ipc::Message; PENDING_CAP],
@@ -148,6 +149,7 @@ fn register_task(caps: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags: u64,
         caps,
         sysc: false,
         sysnum: 0,
+        page_next: 0,
         mod_idx: mod_idx,
         root,
         pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
@@ -298,6 +300,22 @@ pub fn current_caps() -> u64 {
     let mut s = SCHED.lock();
     let cur = s.current;
     s.get(cur).caps
+}
+
+pub fn page_target(mbox: u64) -> (u64, u64) {
+    let mut s = SCHED.lock();
+    let mut i = 0usize;
+    while i < s.tasks.len() {
+        if let Some(t) = s.tasks[i].as_mut() {
+            if t.mbox == mbox {
+                let slot = t.page_next % crate::mm::PAGE_IN_SLOTS;
+                t.page_next += 1;
+                return (t.root, slot);
+            }
+        }
+        i += 1;
+    }
+    (0, 0)
 }
 
 pub fn grant_caps(mbox: u64, caps: u64) -> bool {

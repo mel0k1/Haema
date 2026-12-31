@@ -3,7 +3,36 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, dec, exit, klog, pack64, sys};
+use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PAGE_SEND, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, dec, exit, klog, pack64, sys};
+
+#[repr(C, align(4096))]
+struct TxPage([u8; 4096]);
+
+static TXP: TxPage = TxPage([0; 4096]);
+
+fn page_test() {
+    unsafe {
+        let p = core::ptr::addr_of_mut!(TXP.0) as *mut u8;
+        let payload = b"PAGEhello to kjournal via page ipc\n";
+        core::ptr::copy_nonoverlapping(payload.as_ptr(), p, payload.len());
+    }
+    let mbox = loop {
+        let nm = b"kjournal";
+        let w = sys(S_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
+        if w > 0 {
+            break w as u64;
+        }
+        sys(S_YIELD, 0, 0, 0);
+    };
+    let ptr = core::ptr::addr_of!(TXP.0) as *const u8 as u64;
+    let r = sys(S_PAGE_SEND, mbox, ptr, 1);
+    if r == 0 {
+        klog(b"hello: page sent\n");
+    } else {
+        klog(b"hello: page send failed\n");
+        exit(10);
+    }
+}
 
 fn send_record_tx() {
     let payload = b"event=boot-ok\napp=hello\n";
@@ -129,6 +158,7 @@ fn run() -> ! {
         exit(9);
     }
     klog(b"hello: cap revoke ok\n");
+    page_test();
     send_record_tx();
     exit(0);
 }

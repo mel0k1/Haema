@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_READ, S_RECV, S_REG_FETCH, S_REG_LOAD, S_REG_PULL, S_REG_PUSH, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_TX, klog, put_dec, sys};
+use haemalib::{PAGE_IN_BASE, S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_READ, S_RECV, S_REG_FETCH, S_REG_LOAD, S_REG_PULL, S_REG_PUSH, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_PAGE, WIRE_TX, klog, put_dec, sys};
 
 
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
@@ -510,6 +510,26 @@ fn run() -> ! {
                     TX_NO = m[1];
                     TX_LEN = 0;
                     TX_WANT = m[3];
+                }
+            }
+        } else if m[0] == WIRE_PAGE {
+            unsafe {
+                let va = PAGE_IN_BASE + m[2] * 4096;
+                let p = va as *const u8;
+                let mut ok = true;
+                let want = b"PAGE";
+                let mut k = 0usize;
+                while k < 4 {
+                    if core::ptr::read(p.add(k)) != want[k] {
+                        ok = false;
+                        break;
+                    }
+                    k += 1;
+                }
+                if ok {
+                    klog(b"kjournal: page recv ok\n");
+                } else {
+                    klog(b"kjournal: page recv bad\n");
                 }
             }
         } else if m[0] == WIRE_IDLE {
