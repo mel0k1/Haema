@@ -24,7 +24,7 @@ fn page_test() {
         }
         sys(S_YIELD, 0, 0, 0);
     };
-    let ptr = core::ptr::addr_of!(TXP.0) as *const u8 as u64;
+    let ptr = unsafe { core::ptr::addr_of!(TXP.0) as *const u8 as u64 };
     let r = sys(S_PAGE_SEND, mbox, ptr, 1);
     if r == 0 {
         klog(b"hello: page sent\n");
