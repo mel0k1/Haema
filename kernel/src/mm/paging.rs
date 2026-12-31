@@ -23,10 +23,6 @@ fn flags_rw() -> PageTableFlags {
     PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::GLOBAL
 }
 
-fn flags_rwx() -> PageTableFlags {
-    flags_rw()
-}
-
 fn flags_hhdm() -> PageTableFlags {
     flags_rw() | PageTableFlags::NO_EXECUTE
 }
@@ -37,9 +33,7 @@ pub fn build_root(info: &Handoff, frames: &mut FrameAlloc, hhdm: u64) -> u64 {
     let root = unsafe { &mut *((l4_phys + hhdm) as *mut PageTable) };
     let kphys = info.kernel_phys();
     let kvirt = info.kernel_virt();
-    for i in 0..(KERNEL_MAP_BYTES / 4096) {
-        map_page4(root, kvirt + i * 4096, kphys + i * 4096, flags_rwx(), frames, hhdm);
-    }
+    map_kernel_image(root, kphys, kvirt, frames, hhdm);
     for i in 0..16u64 {
         let va = current_stack_va() - i * 4096;
         let Some(phys) = raw_translate(info, hhdm, va) else {
@@ -51,6 +45,88 @@ pub fn build_root(info: &Handoff, frames: &mut FrameAlloc, hhdm: u64) -> u64 {
         map_huge2m(root, hhdm + i * 0x20_0000, i * 0x20_0000, flags_hhdm(), frames, hhdm);
     }
     l4_phys
+}
+
+fn kread8(a: u64) -> u8 {
+    unsafe { core::ptr::read(a as *const u8) }
+}
+
+fn kread16(a: u64) -> u16 {
+    unsafe { core::ptr::read(a as *const u16) }
+}
+
+fn kread32(a: u64) -> u32 {
+    unsafe { core::ptr::read(a as *const u32) }
+}
+
+fn kread64(a: u64) -> u64 {
+    unsafe { core::ptr::read(a as *const u64) }
+}
+
+fn kernel_seg_flags(f: u32) -> PageTableFlags {
+    let mut fl = PageTableFlags::PRESENT | PageTableFlags::GLOBAL;
+    if f & 2 != 0 {
+        fl |= PageTableFlags::WRITABLE;
+    }
+    if f & 1 == 0 {
+        fl |= PageTableFlags::NO_EXECUTE;
+    }
+    fl
+}
+
+fn map_kernel_image(root: &mut PageTable, kphys: u64, kvirt: u64, frames: &mut FrameAlloc, hhdm: u64) {
+    let pages = (KERNEL_MAP_BYTES / 4096) as usize;
+    let mut covered = [0u8; KERNEL_MAP_BYTES as usize / 4096];
+    let mut segs = 0usize;
+    if kread32(kvirt) == 0x464c457f && kread8(kvirt + 4) == 2 && kread16(kvirt + 20) != 0 {
+        let phoff = kread64(kvirt + 32);
+        let phentsize = kread16(kvirt + 54) as u64;
+        let phnum = kread16(kvirt + 56) as u64;
+        if phentsize == 56 && phnum > 0 && phnum <= 32 {
+            for i in 0..phnum {
+                let ph = kvirt + phoff + i * phentsize;
+                if kread32(ph) != 1 {
+                    continue;
+                }
+                let p_va = kread64(ph + 16);
+                let p_memsz = kread64(ph + 40);
+                if p_memsz == 0 {
+                    continue;
+                }
+                let flags = kernel_seg_flags(kread32(ph + 4));
+                let start = p_va & !4095;
+                let end = (p_va + p_memsz + 4095) & !4095;
+                let mut va = start;
+                while va < end {
+                    if va >= kvirt && va < kvirt + KERNEL_MAP_BYTES {
+                        let idx = ((va - kvirt) / 4096) as usize;
+                        if covered[idx] == 0 {
+                            covered[idx] = 1;
+                            map_page4(root, va, kphys + (va - kvirt), flags, frames, hhdm);
+                        }
+                    }
+                    va += 4096;
+                }
+                segs += 1;
+            }
+        }
+    }
+    for i in 0..pages {
+        if covered[i] == 0 {
+            let va = kvirt + (i as u64) * 4096;
+            map_page4(
+                root,
+                va,
+                kphys + (i as u64) * 4096,
+                PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::GLOBAL | PageTableFlags::NO_EXECUTE,
+                frames,
+                hhdm,
+            );
+        }
+    }
+    crate::log::puts_raw("kernel wx segs ");
+    crate::log::dec_raw(segs as u64);
+    crate::log::rawc(b'\n');
 }
 
 fn current_stack_va() -> u64 {
