@@ -755,6 +755,16 @@ pub fn ap_loop() -> ! {
                     cpu::set_cur(id);
                     mm::load_root(root);
                     cpu::enter_task(kstack);
+                    let mut msg: [u8; 24] = [0; 24];
+                    let mut mp = 0usize;
+                    for ch in b"smp: run " {
+                        msg[mp] = *ch;
+                        mp += 1;
+                    }
+                    mp += crate::sched::put_dec_buf(id, &mut msg[mp..]);
+                    msg[mp] = b'\n';
+                    mp += 1;
+                    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
                     let f = ctx & !1;
                     let flp = (f + 19 * 8) as *mut u64;
                     unsafe {

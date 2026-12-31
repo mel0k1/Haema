@@ -82,7 +82,7 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
 extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
     log::puts_raw("smp: ap enter\n");
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
-    crate::cpu::ap_init(idx, unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() } + crate::mm::hhdm_off());
+    crate::cpu::ap_init(idx, unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
     log::puts_raw("smp: ap gs\n");
     unsafe {
         core::arch::asm!(
