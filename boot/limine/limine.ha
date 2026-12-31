@@ -198,6 +198,9 @@ export fn collect() handoff::info = {
         };
         let aps = 0u64;
         let cpus_ptr = 0: uintptr;
+        if (sm.cpus is null) {
+                die("limine: no smp cpus");
+        };
         if (sm.cpu_count > 0) {
                 const carr = (sm.cpus as *[*]*smp_cpu);
                 cpus_ptr = (carr as uintptr);
