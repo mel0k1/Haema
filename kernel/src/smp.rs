@@ -74,7 +74,8 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "out dx, al",
         "mov al, 10",
         "out dx, al",
-        "call {entry}",
+        "movabs rax, {entry}",
+        "jmp rax",
         entry = sym crate::smp::ap_entry_real
     );
 }
