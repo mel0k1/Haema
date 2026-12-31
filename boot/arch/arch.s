@@ -257,8 +257,9 @@ arch.fault_plain:
         testb $3, 16(%rsp)
         jz 1f
         movq %rsp, %rdi
-        xorl %esi, %esi
-        call haema_fault
+        call haema_pfault
+        addq $8, %rsp
+        iretq
 1:
         movq (%rsp), %rdi
         movq 8(%rsp), %rdx
@@ -276,8 +277,9 @@ arch.fault_err:
         testb $3, 24(%rsp)
         jz 1f
         movq %rsp, %rdi
-        movl $1, %esi
-        call haema_fault
+        call haema_pfault
+        addq $8, %rsp
+        iretq
 1:
         movq (%rsp), %rdi
         movq 8(%rsp), %rcx

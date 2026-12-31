@@ -30,8 +30,30 @@ static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
 static ROOT_PCIDS: spin::Mutex<Vec<(u64, u64)>> = spin::Mutex::new(Vec::new());
 static PCID_NEXT: AtomicU64 = AtomicU64::new(2);
 const SHARED_CAP: usize = 32;
-static SHARED_MAPS: spin::Mutex<(usize, [(u64, u64, u64, u64, u64); SHARED_CAP])> =
-    spin::Mutex::new((0, [(0, 0, 0, 0, 0); SHARED_CAP]));
+
+#[derive(Clone, Copy)]
+pub struct SharedMap {
+    s: u64,
+    r: u64,
+    va: u64,
+    pages: u64,
+    phys: [u64; 8],
+}
+
+impl SharedMap {
+    const fn zero() -> Self {
+        SharedMap {
+            s: 0,
+            r: 0,
+            va: 0,
+            pages: 0,
+            phys: [0; 8],
+        }
+    }
+}
+
+static SHARED_MAPS: spin::Mutex<(usize, [SharedMap; SHARED_CAP])> =
+    spin::Mutex::new((0, [const { SharedMap::zero() }; SHARED_CAP]));
 
 pub const WINDOW_VA: u64 = 0xffff_b000_0000_0000;
 pub const WINDOW_PAGES: usize = 32;
@@ -260,6 +282,7 @@ fn pcid_of(root: u64) -> u64 {
 pub fn fork_tree(root: u64) -> u64 {
     let child = paging::new_user_root();
     paging::fork_user_tree(root, child);
+    paging::switch_cr3(root);
     child
 }
 
@@ -290,11 +313,15 @@ pub fn map_phys_at_user(root: u64, va: u64, phys: u64) {
     paging::map_phys_at_user(root, va, phys);
 }
 
-pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64, phys0: u64) {
+pub fn cow_resolve(root: u64, va: u64) -> bool {
+    paging::cow_resolve(root, va)
+}
+
+pub fn shared_page_map(sender: u64, recv: u64, va: u64, phys: &[u64; 8]) {
     let mut maps = SHARED_MAPS.lock();
     let mut i = 0;
     while i < maps.0 {
-        if maps.1[i].1 == recv && maps.1[i].2 == va {
+        if maps.1[i].r == recv && maps.1[i].va == va {
             let last = maps.0 - 1;
             maps.1[i] = maps.1[last];
             maps.0 -= 1;
@@ -304,27 +331,44 @@ pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64, phys0: u64) 
     }
     if maps.0 < SHARED_CAP {
         let n = maps.0;
-        maps.1[n] = (sender, recv, va, pages, phys0);
+        let mut e = SharedMap::zero();
+        e.s = sender;
+        e.r = recv;
+        e.va = va;
+        e.pages = 8;
+        e.phys = *phys;
+        maps.1[n] = e;
         maps.0 += 1;
     }
+}
+
+pub fn shared_page_apply(recv: u64, slot: u64, phys0: u64) -> bool {
+    let va = PAGE_IN_BASE + slot * 4096;
+    let maps = SHARED_MAPS.lock();
+    let mut i = 0;
+    while i < maps.0 {
+        if maps.1[i].r == recv && maps.1[i].va == va && maps.1[i].phys[0] == phys0 {
+            let e = maps.1[i];
+            drop(maps);
+            let mut k = 0usize;
+            while k < 8 {
+                if e.phys[k] == 0 {
+                    break;
+                }
+                paging::map_phys_at_user(recv, va + (k as u64) * 4096, e.phys[k]);
+                k += 1;
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 pub fn shared_len() -> u64 {
     SHARED_MAPS.lock().0 as u64
 }
 
-pub fn shared_page_lookup(recv: u64, slot: u64, phys0: u64) -> (u64, u64) {
-    let va = PAGE_IN_BASE + slot * 4096;
-    let maps = SHARED_MAPS.lock();
-    let mut i = 0;
-    while i < maps.0 {
-        if maps.1[i].1 == recv && maps.1[i].2 == va && maps.1[i].4 == phys0 {
-            return (va, maps.1[i].3);
-        }
-        i += 1;
-    }
-    (0, 0)
-}
 
 
 pub fn free_user_tree(root: u64) {
@@ -334,17 +378,20 @@ pub fn free_user_tree(root: u64) {
         let mut maps = SHARED_MAPS.lock();
         let mut i = 0;
         while i < maps.0 {
-            let (sr, rr, va, pages, phys0) = maps.1[i];
-            if sr == root {
-                let mut k = 0u64;
-                while k < pages && ns < 256 {
-                    skip[ns] = phys0 + k * 4096;
+            let e = maps.1[i];
+            if e.s == root {
+                let mut k = 0usize;
+                while k < 8 && ns < 256 {
+                    if e.phys[k] == 0 {
+                        break;
+                    }
+                    skip[ns] = e.phys[k];
                     ns += 1;
                     k += 1;
                 }
-                maps.1[i].0 = rr;
+                maps.1[i].s = e.r;
                 i += 1;
-            } else if rr == root {
+            } else if e.r == root {
                 let last = maps.0 - 1;
                 maps.1[i] = maps.1[last];
                 maps.0 -= 1;

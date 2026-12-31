@@ -602,7 +602,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 let mut i = 0u64;
                 while i < a3 {
                     let p = mm::translate_at(mm::current_root(), a2 + i * 4096);
-                    if p == 0 || (i > 0 && (p & !4095) != phys[0] + i * 4096) {
+                    if p == 0 {
                         bad = true;
                         break;
                     }
@@ -618,7 +618,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     } else {
                         let rva = mm::PAGE_IN_BASE + slot * 4096;
                         let sender = mm::current_root();
-                        mm::shared_page_map(sender, recv_root, rva, a3, phys[0]);
+                        mm::shared_page_map(sender, recv_root, rva, &phys);
                         let msg = crate::ipc::Message {
                             words: [WIRE_PAGE, phys[0], a3, slot, sched::current_mbox()],
                         };
@@ -637,16 +637,10 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
             } else if a1 >= mm::PAGE_IN_SLOTS || a2 == 0 {
                 neg(E_INVAL)
             } else {
-                let (va, pages) = mm::shared_page_lookup(mm::current_root(), a1, a2);
-                if va == 0 {
-                    neg(E_INVAL)
+                if mm::shared_page_apply(mm::current_root(), a1, a2) {
+                    0
                 } else {
-                    let mut k = 0u64;
-                    while k < pages {
-                        mm::map_phys_at_user(mm::current_root(), va + k * 4096, a2 + k * 4096);
-                        k += 1;
-                    }
-                    pages
+                    neg(E_INVAL)
                 }
             }
         }

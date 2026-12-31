@@ -299,6 +299,31 @@ pub fn invpcid_all() {
 }
 
 
+pub fn set_leaf_at(root: u64, va: u64, phys: u64, flags: PageTableFlags) {
+    let hh = HH.load(Ordering::Relaxed);
+    let i4 = ((va >> 39) & 0x1ff) as usize;
+    let i3 = ((va >> 30) & 0x1ff) as usize;
+    let i2 = ((va >> 21) & 0x1ff) as usize;
+    let i1 = ((va >> 12) & 0x1ff) as usize;
+    let read = |p: u64, idx: usize| -> Option<u64> {
+        let e = unsafe { ((p + hh) as *const u64).add(idx).read_volatile() };
+        if e & 1 == 0 {
+            return None;
+        }
+        Some(e & 0x000f_ffff_ffff_f000)
+    };
+    let Some(l3) = read(root, i4) else {
+        return;
+    };
+    let Some(l2) = read(l3, i3) else {
+        return;
+    };
+    let Some(l1) = read(l2, i2) else {
+        return;
+    };
+    unsafe { ((l1 + hh) as *mut u64).add(i1).write_volatile(phys | flags.bits()) };
+}
+
 pub fn unmap_page_at(root: u64, va: u64) {
     let hh = HH.load(Ordering::Relaxed);
     let i4 = ((va >> 39) & 0x1ff) as usize;
@@ -561,15 +586,15 @@ pub fn fork_user_tree(src: u64, dst: u64) {
                                 if e1.flags().contains(PageTableFlags::PRESENT) {
                                     let flags1 = e1.flags();
                                     let old = e1.addr().as_u64();
-                                    let neu = frames.alloc().expect("fork frame");
-                                    unsafe {
-                                        core::ptr::copy_nonoverlapping(
-                                            (old + hh) as *const u8,
-                                            (neu + hh) as *mut u8,
-                                            4096,
-                                        )
-                                    };
-                                    l1d[i1].set_addr(PhysAddr::new(neu), flags1);
+                                    if flags1.contains(PageTableFlags::WRITABLE) {
+                                        let ro = flags1 & !PageTableFlags::WRITABLE;
+                                        cow_add(old, flags1.bits());
+                                        s1[i1].set_flags(ro);
+                                        l1d[i1].set_addr(PhysAddr::new(old), ro);
+                                    } else {
+                                        cow_add(old, flags1.bits());
+                                        l1d[i1].set_addr(PhysAddr::new(old), flags1);
+                                    }
                                 }
                                 i1 += 1;
                             }
@@ -582,6 +607,87 @@ pub fn fork_user_tree(src: u64, dst: u64) {
         }
         i4 += 1;
     }
+}
+
+const COW_CAP: usize = 1024;
+static COW: spin::Mutex<(usize, [(u64, u64, u64); COW_CAP])> =
+    spin::Mutex::new((0, [(0, 0, 0); COW_CAP]));
+
+fn cow_add(frame: u64, flags: u64) {
+    let mut cow = COW.lock();
+    let mut i = 0;
+    while i < cow.0 {
+        if cow.1[i].0 == frame {
+            cow.1[i].1 += 1;
+            return;
+        }
+        i += 1;
+    }
+    if cow.0 < COW_CAP {
+        let n = cow.0;
+        cow.1[n] = (frame, 2, flags);
+        cow.0 += 1;
+    }
+}
+
+fn cow_dec(frame: u64) -> bool {
+    let mut cow = COW.lock();
+    let mut i = 0;
+    while i < cow.0 {
+        if cow.1[i].0 == frame {
+            cow.1[i].1 -= 1;
+            if cow.1[i].1 == 0 {
+            let last = cow.0 - 1;
+            cow.1[i] = cow.1[last];
+            cow.0 -= 1;
+            return false;
+        }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn cow_resolve(root: u64, va: u64) -> bool {
+    let hh = HH.load(Ordering::Relaxed);
+    let phys = translate_at(root, va) & !4095;
+    if phys == 0 {
+        return false;
+    }
+    let mut cow = COW.lock();
+    let mut i = 0;
+    let mut found = false;
+    while i < cow.0 {
+        if cow.1[i].0 == phys {
+            found = true;
+            break;
+        }
+        i += 1;
+    }
+    if !found {
+        return false;
+    }
+    let flags = PageTableFlags::from_bits_truncate(cow.1[i].2);
+    if !flags.contains(PageTableFlags::WRITABLE) {
+        return false;
+    }
+    let mut frames = FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    if cow.1[i].1 > 1 {
+        let neu = frames.alloc().expect("cow frame");
+        unsafe {
+            core::ptr::copy_nonoverlapping((phys + hh) as *const u8, (neu + hh) as *mut u8, 4096)
+        };
+        set_leaf_at(root, va, neu, flags);
+        cow.1[i].1 -= 1;
+    } else {
+        set_leaf_at(root, va, phys, flags);
+        let last = cow.0 - 1;
+        cow.1[i] = cow.1[last];
+        cow.0 -= 1;
+    }
+    true
 }
 
 pub fn free_user_tree(root: u64, skip: &[u64]) {
@@ -616,7 +722,7 @@ pub fn free_user_tree(root: u64, skip: &[u64]) {
                                 let e1 = &l1[i1];
                                 if e1.flags().contains(PageTableFlags::PRESENT) {
                                     let p = e1.addr().as_u64();
-                                    if !skip.contains(&p) {
+                                    if !skip.contains(&p) && !cow_dec(p) {
                                         frames.free(p);
                                     }
                                 }

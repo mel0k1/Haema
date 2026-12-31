@@ -52,15 +52,19 @@ fn panic(info: &PanicInfo) -> ! {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn haema_fault(frame: *mut u64, has_err: u32) -> ! {
+pub extern "C" fn haema_pfault(frame: *mut u64) -> u64 {
     let vector = unsafe { frame.add(0).read_volatile() };
-    let rip_off = if has_err != 0 { 2 } else { 1 };
+    let err = unsafe { frame.add(1).read_volatile() };
+    if vector == 14 && (err & 0x7) == 0x7 {
+        let cr2 = x86_64::registers::control::Cr2::read()
+            .map(|a| a.as_u64())
+            .unwrap_or(0);
+        if mm::cow_resolve(mm::current_root(), cr2) {
+            return 0;
+        }
+    }
+    let rip_off = if vector == 14 || vector == 17 { 2 } else { 1 };
     let rip = unsafe { frame.add(rip_off).read_volatile() };
-    let err = if has_err != 0 {
-        unsafe { frame.add(1).read_volatile() }
-    } else {
-        0
-    };
     log::puts("fault: vec=");
     log::dec64(vector);
     log::puts(" err=0x");
