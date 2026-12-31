@@ -206,7 +206,6 @@ export fn collect() handoff::info = {
                 kernel_file_ptr = kfile_ptr,
                 kernel_file_size = kfile_size,
                 smp_cpus_ptr = cpus_ptr,
-                smp_cpu_count = sm.cpu_count,
                 idt_ptr = arch::idt_base(),
                 fb_addr = screen.address: uintptr,
                 fb_width = screen.width,
