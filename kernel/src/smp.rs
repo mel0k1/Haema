@@ -35,23 +35,13 @@ pub fn start(info: &Handoff) {
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-    let mut count = q24;
-    let mut cpus = q32;
-    if count == 0 || cpus == 0 {
-        count = q16;
-        cpus = q24;
-    }
-    if cpus == 0 || count == 0 {
-        log::puts_raw("smp: none\n");
-        return;
-    }
+    let cpus = q16;
     let mut aps = 0u64;
     let mut i = 0u64;
-    while i < count {
+    while i < 32 {
         let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
         if c == 0 {
-            i += 1;
-            continue;
+            break;
         }
         let lapic = unsafe { ((c + 4) as *const u32).read_volatile() };
         if lapic != 0 {
