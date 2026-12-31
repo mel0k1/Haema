@@ -19,7 +19,6 @@ pub struct Handoff {
     kernel_file_size: u64,
     smp_cpus_ptr: u64,
     smp_cpu_count: u64,
-    smp_aps: u64,
     idt_ptr: u64,
 }
 

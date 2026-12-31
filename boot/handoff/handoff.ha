@@ -17,7 +17,6 @@ export type info = struct {
 	kernel_file_size: u64,
 	smp_cpus_ptr: uintptr,
 	smp_cpu_count: u64,
-	smp_aps: u64,
 	idt_ptr: uintptr,
 };
 
