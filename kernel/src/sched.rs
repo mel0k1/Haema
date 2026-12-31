@@ -582,17 +582,6 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
                     }
                     msg[mp] = b'\n';
                     mp += 1;
-                    let walk = crate::mm::translate_at(cur_cr3, cr2 & !4095);
-                    for ch in b"fault walk=0x" {
-                        msg[mp] = *ch;
-                        mp += 1;
-                    }
-                    hp = 16usize;
-                    while hp > 0 {
-                        hp -= 1;
-                        msg[mp] = b"0123456789abcdef"[((walk >> (hp * 4)) & 0xf) as usize];
-                        mp += 1;
-                    }
                     msg[mp] = b'\n';
                     mp += 1;
                     log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
