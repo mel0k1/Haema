@@ -131,7 +131,7 @@ pub fn ap_init(idx: u64) {
         | (((b >> 16) & 0xff) << 32)
         | (0x89 << 40)
         | (((b >> 24) & 0xff) << 56);
-    let g = &GDT_AP[idx as usize] as *mut [u64; 7] as *mut u64;
+    let g = &GDT_AP[idx as usize] as *const [u64; 7] as *mut u64;
     unsafe {
         g.add(1).write_volatile(0x00209a0000000000);
         g.add(2).write_volatile(0x0000920000000000);
