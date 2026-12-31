@@ -163,22 +163,21 @@ export fn collect() handoff::info = {
                         nmods += 1;
                 };
         };
+        let kfile_ptr = 0: uintptr;
+        let kfile_size = 0u64;
+        match (kf.file) {
+        case null =>
+                void;
+        case let f: *limine_file =>
+                kfile_ptr = f.address: uintptr;
+                kfile_size = f.fsize;
+        };
         const info = handoff::info {
                 hhdm_offset = hh,
                 kernel_phys = ka.physical_base,
                 kernel_virt = ka.virtual_base,
-                kernel_file_ptr = match (kf.file) {
-                case null =>
-                        0: uintptr;
-                case let f: *limine_file =>
-                        f.address: uintptr;
-                },
-                kernel_file_size = match (kf.file) {
-                case null =>
-                        0u64;
-                case let f: *limine_file =>
-                        f.fsize;
-                },
+                kernel_file_ptr = kfile_ptr,
+                kernel_file_size = kfile_size,
                 fb_addr = screen.address: uintptr,
                 fb_width = screen.width,
                 fb_height = screen.height,
