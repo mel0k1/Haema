@@ -14,11 +14,32 @@ pub fn start(info: &Handoff) {
         log::puts_raw("smp: none\n");
         return;
     }
-    let mut count = unsafe { ((resp + 24) as *const u64).read_volatile() };
-    let mut cpus = unsafe { ((resp + 32) as *const u64).read_volatile() };
+    let q8 = unsafe { ((resp + 8) as *const u64).read_volatile() };
+    let q16 = unsafe { ((resp + 16) as *const u64).read_volatile() };
+    let q24 = unsafe { ((resp + 24) as *const u64).read_volatile() };
+    let q32 = unsafe { ((resp + 32) as *const u64).read_volatile() };
+    let q40 = unsafe { ((resp + 40) as *const u64).read_volatile() };
+    let mut msg: [u8; 96] = [0; 96];
+    let mut mp = 0usize;
+    for ch in b"smp: resp=" {
+        msg[mp] = *ch;
+        mp += 1;
+    }
+    for q in [q8, q16, q24, q32, q40] {
+        log::hex_raw(q);
+        for ch in b" " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+    }
+    msg[mp] = b'\n';
+    mp += 1;
+    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+    let mut count = q24;
+    let mut cpus = q32;
     if count == 0 || cpus == 0 {
-        count = unsafe { ((resp + 16) as *const u64).read_volatile() };
-        cpus = unsafe { ((resp + 24) as *const u64).read_volatile() };
+        count = q16;
+        cpus = q24;
     }
     if cpus == 0 || count == 0 {
         log::puts_raw("smp: none\n");
