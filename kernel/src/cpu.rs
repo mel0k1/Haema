@@ -140,7 +140,7 @@ pub fn ap_gdt() {
     ];
     unsafe {
         let p = core::ptr::addr_of!(GDT_AP) as *const u64;
-        let gd = [7u64, p as u64];
+        let gd = [63u64, p as u64];
         core::arch::asm!(
             "lgdt [rax]",
             in("rax") gd.as_ptr() as u64,
