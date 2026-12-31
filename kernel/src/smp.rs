@@ -24,6 +24,7 @@ pub fn start(info: &Handoff) {
         let flags = unsafe { ((c + 16) as *const u64).read_volatile() };
         if flags & 1 == 0 {
             unsafe {
+                ((c + 24) as *mut u64).write_volatile(armed);
                 ((c + 16) as *mut u64).write_volatile(haema_ap_entry as *const () as usize as u64);
             }
             armed += 1;
@@ -49,9 +50,9 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
     crate::cpu::ap_gdt();
     unsafe {
         core::arch::asm!(
-            "lidt (%rax)",
+            "lidt [rax]",
             in("rax") IDT.load(Ordering::Relaxed),
-            options(nomem, nostack, att_syntax)
+            options(nomem, nostack)
         )
     };
     crate::mm::load_root(crate::mm::paging::kernel_root());

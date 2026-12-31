@@ -197,19 +197,10 @@ export fn collect() handoff::info = {
         case let p: *opaque =>
                 yield p: *smp_response;
         };
-        let aps = 0u64;
         let cpus_ptr = 0: uintptr;
         if (sm.cpu_count > 0) {
                 const carr = sm.cpus;
                 cpus_ptr = (carr: uintptr);
-                for (let i = 0u64; i < sm.cpu_count; i += 1) {
-                        const c = carr[i];
-                        if (c.flags & 1 == 0) {
-                                c.goto_address = haema_ap_entry;
-                                c.extra_argument = aps;
-                                aps += 1;
-                        };
-                };
         };
         const info = handoff::info {
                 hhdm_offset = hh,

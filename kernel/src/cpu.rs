@@ -9,6 +9,7 @@ pub struct CpuArea {
     pub user_rsp: AtomicU64,
     pub kstack: AtomicU64,
     pub cur: AtomicU64,
+    pub idx: u64,
 }
 
 impl CpuArea {
@@ -17,12 +18,12 @@ impl CpuArea {
             user_rsp: AtomicU64::new(0),
             kstack: AtomicU64::new(0),
             cur: AtomicU64::new(0),
+            idx: 0,
         }
     }
 }
 
 pub static CPUS: [CpuArea; 8] = [const { CpuArea::new() }; 8];
-static CUR_IDX: AtomicU64 = AtomicU64::new(0);
 
 const MSR_STAR: u32 = 0xc0000081;
 const MSR_LSTAR: u32 = 0xc0000082;
@@ -82,32 +83,46 @@ pub fn init() {
 }
 
 pub fn ap_init(idx: u64) {
-    CUR_IDX.store(idx, Ordering::Relaxed);
     let base = &CPUS[idx as usize] as *const CpuArea as u64;
     wrmsr(MSR_GS_BASE, base);
     wrmsr(MSR_KERNEL_GS, 0);
+    unsafe {
+        core::arch::asm!(
+            "mov qword ptr gs:24, {}",
+            "mov qword ptr gs:16, 0",
+            in(reg) idx,
+            options(nostack)
+        );
+    }
 }
 
 pub fn cur_idx() -> u64 {
-    CUR_IDX.load(Ordering::Relaxed)
+    let v: u64;
+    unsafe {
+        core::arch::asm!("mov {}, qword ptr gs:24", out(reg) v, options(nomem, nostack));
+    }
+    v
 }
 
 pub fn cur_id() -> u64 {
-    CPUS[CUR_IDX.load(Ordering::Relaxed) as usize]
-        .cur
-        .load(Ordering::Relaxed)
+    let v: u64;
+    unsafe {
+        core::arch::asm!("mov {}, qword ptr gs:16", out(reg) v, options(nomem, nostack));
+    }
+    v
 }
 
 pub fn set_cur(id: u64) {
-    CPUS[CUR_IDX.load(Ordering::Relaxed) as usize]
-        .cur
-        .store(id, Ordering::Relaxed);
+    unsafe {
+        core::arch::asm!("mov qword ptr gs:16, {}", in(reg) id, options(nomem, nostack));
+    }
 }
 
 pub fn enter_task(kstack: u64) {
-    let i = CUR_IDX.load(Ordering::Relaxed) as usize;
-    CPUS[i].kstack.store(kstack, Ordering::Relaxed);
-    if i == 0 {
+    unsafe {
+        core::arch::asm!("mov qword ptr gs:8, {}", in(reg) kstack, options(nomem, nostack));
+    }
+    if cur_idx() == 0 {
         unsafe { arch_set_rsp0(kstack) };
     }
 }
@@ -127,18 +142,17 @@ pub fn ap_gdt() {
         let p = core::ptr::addr_of!(GDT_AP) as *const u64;
         let gd = [7u64, p as u64];
         core::arch::asm!(
-            "lgdt (%rax)",
-            "pushq $0x08",
-            "leaq 9f(%rip), %rax",
-            "pushq %rax",
-            "lretq",
+            "lgdt [rax]",
+            "push 0x08",
+            "lea rax, [rip + 9f]",
+            ".byte 0x48, 0xcb",
             "9:",
-            "movw $0x10, %ax",
-            "movw %ax, %ds",
-            "movw %ax, %es",
-            "movw %ax, %ss",
+            "mov ax, 0x10",
+            "mov ds, ax",
+            "mov es, ax",
+            "mov ss, ax",
             in("rax") gd.as_ptr() as u64,
-            options(nostack, att_syntax)
+            options(nostack)
         );
     }
 }
