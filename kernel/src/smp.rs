@@ -7,20 +7,31 @@ static IDT: AtomicU64 = AtomicU64::new(0);
 
 pub fn start(info: &Handoff) {
     IDT.store(info.idt_ptr(), Ordering::Relaxed);
-    let arr = info.smp_cpus_ptr();
-    let n = info.smp_cpu_count();
-    if arr == 0 || n == 0 {
-        log::puts_raw("smp: none ptr=");
-        log::hex_raw(arr);
-        log::puts_raw(" n=");
-        log::dec_raw(n);
-        log::rawc(b'\n');
+    let resp = info.smp_cpus_ptr();
+    if resp == 0 {
+        log::puts_raw("smp: none\n");
+        return;
+    }
+    let rev = unsafe { (resp as *const u64).read_volatile() };
+    let (count, cpus) = if rev != 0 {
+        (
+            unsafe { ((resp + 24) as *const u64).read_volatile() },
+            unsafe { ((resp + 32) as *const u64).read_volatile() },
+        )
+    } else {
+        (
+            unsafe { ((resp + 16) as *const u64).read_volatile() },
+            unsafe { ((resp + 24) as *const u64).read_volatile() },
+        )
+    };
+    if cpus == 0 || count == 0 {
+        log::puts_raw("smp: none\n");
         return;
     }
     let mut armed = 0u64;
     let mut i = 0u64;
-    while i < n {
-        let c = unsafe { ((arr + i * 8) as *const u64).read_volatile() };
+    while i < count {
+        let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
         if c == 0 {
             i += 1;
             continue;

@@ -191,17 +191,14 @@ export fn collect() handoff::info = {
                 kfile_ptr = f.address: uintptr;
                 kfile_size = f.fsize;
         };
-        let sm = match (response(&smp_request)) {
+        const sm = match (response(&smp_request)) {
         case void =>
                 die("limine: no smp response");
         case let p: *opaque =>
-                yield p: *smp_response;
+                yield p;
         };
         let cpus_ptr = 0: uintptr;
-        if (sm.cpu_count > 0) {
-                const carr = sm.cpus;
-                cpus_ptr = (carr: uintptr);
-        };
+        cpus_ptr = (sm: uintptr);
         const info = handoff::info {
                 hhdm_offset = hh,
                 kernel_phys = ka.physical_base,
