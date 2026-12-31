@@ -777,20 +777,6 @@ fn run() -> ! {
             _ => (0, E_BADF),
         };
         let reply = [REPLY_MAGIC, val, err, 0, 0];
-        klog(b"vfs: op=");
-        let mut nb = [0u8; 20];
-        let nn = dec(m[0], &mut nb);
-        klog(&nb[..nn]);
-        klog(b" to=");
-        let nn = dec(m[4] & !(1u64 << 63), &mut nb);
-        klog(&nb[..nn]);
-        klog(b" val=");
-        let nn = dec(val, &mut nb);
-        klog(&nb[..nn]);
-        klog(b" err=");
-        let nn = dec(err, &mut nb);
-        klog(&nb[..nn]);
-        klog(b"\n");
         while sys(S_SEND, m[4], reply.as_ptr() as u64, 0) < 0 {
             sys(S_YIELD, 0, 0, 0);
         }
