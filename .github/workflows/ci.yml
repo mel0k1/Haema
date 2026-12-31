@@ -122,6 +122,10 @@ jobs:
           grep -q "stale fd rejected" serial1.log
           grep -q "grant capped ok" serial1.log
           grep -q "cap revoke ok" serial1.log
+          grep -q "crash: boot, faulting on purpose" serial1.log
+          grep -q "supervisor: restart mod 7" serial1.log
+          grep -q "stack: reuse" serial1.log
+          grep -q "crash task gave up" serial1.log
           grep -q "log file open" serial1.log
           grep -q "lines into /var/log/klog.jsonl" serial1.log
           grep -q "wasm snapshot" serial1.log || true

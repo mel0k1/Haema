@@ -471,6 +471,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         let cur = s.current;
         let t_mbox = s.get(cur).mbox;
         let dead_root = s.get(cur).root;
+        let dead_kstack = s.get(cur).kstack;
         {
             let t = s.get(cur);
             t.state = DEAD;
@@ -480,6 +481,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         s.wait_mbox[i] = 0;
         s.tasks[i] = None;
         crate::ipc::destroy(t_mbox);
+        crate::mm::free_stack(dead_kstack);
         match s.pop() {
             Some(nid) => {
                 QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
@@ -527,7 +529,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
     {
         let mut s = SCHED.lock();
         let cur = s.current;
-        let (mod_idx, caps, t_mbox, root_in) = {
+        let (mod_idx, caps, t_mbox, root_in, kstack_in) = {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
                 Some(t) => {
@@ -552,15 +554,18 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
                     msg[mp] = b'\n';
                     mp += 1;
                     log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-                    (t.mod_idx, t.caps, t.mbox, t.root)
+                    (t.mod_idx, t.caps, t.mbox, t.root, t.kstack)
                 }
-                None => (NO_MOD, 0, 0, 0),
+                None => (NO_MOD, 0, 0, 0, 0),
             }
         };
         let i = (cur - 1) as usize;
         s.wait_mbox[i] = 0;
         crate::ipc::destroy(t_mbox);
         s.tasks[i] = None;
+        if kstack_in != 0 {
+            crate::mm::free_stack(kstack_in);
+        }
         queued = (mod_idx, caps);
         dead_root = root_in;
     }

@@ -2,6 +2,7 @@ pub mod frame;
 pub mod heap;
 pub mod paging;
 
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use x86_64::structures::paging::PageTableFlags;
@@ -20,6 +21,7 @@ pub const USER_WINDOW: u64 = 0x0000_0000_0100_0000;
 pub const USTACK_PAGES: u64 = 16;
 
 static NEXT_STACK: AtomicU64 = AtomicU64::new(STACK_BASE);
+static STACK_FREE: spin::Mutex<Vec<u64>> = spin::Mutex::new(Vec::new());
 static HHDM: AtomicU64 = AtomicU64::new(0);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
 static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
@@ -125,6 +127,15 @@ pub fn selftest() {
 }
 
 pub fn alloc_stack(pages: u64) -> u64 {
+    {
+        let mut f = STACK_FREE.lock();
+        if let Some(top) = f.pop() {
+            let base = top - pages * 4096;
+            unsafe { core::ptr::write_bytes(base as *mut u8, 0, (pages * 4096) as usize) };
+            log::puts("stack: reuse\n");
+            return base;
+        }
+    }
     let base = NEXT_STACK.fetch_add(pages * 4096, Ordering::Relaxed);
     VM.lock()
         .as_mut()
@@ -135,6 +146,12 @@ pub fn alloc_stack(pages: u64) -> u64 {
             PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
         );
     base
+}
+
+pub fn free_stack(top: u64) {
+    if top >= STACK_BASE {
+        STACK_FREE.lock().push(top);
+    }
 }
 
 pub fn hhdm() -> u64 {
