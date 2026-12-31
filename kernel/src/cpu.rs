@@ -103,7 +103,9 @@ fn wrmsr(msr: u32, v: u64) {
 }
 
 pub fn init() {
-    ap_init(0);
+    let base = &CPUS[0] as *const CpuArea as u64;
+    wrmsr(MSR_GS_BASE, base);
+    wrmsr(MSR_KERNEL_GS, 0);
     wrmsr(MSR_STAR, (USER_STAR_BASE << 48) | (KERNEL_CS << 32));
     wrmsr(MSR_LSTAR, haema_syscall_entry as *const () as usize as u64);
     wrmsr(MSR_SFMASK, SFMASK);
@@ -116,14 +118,6 @@ pub fn ap_init(idx: u64) {
     let base = &CPUS[idx as usize] as *const CpuArea as u64;
     wrmsr(MSR_GS_BASE, base);
     wrmsr(MSR_KERNEL_GS, 0);
-    unsafe {
-        core::arch::asm!(
-            "mov qword ptr gs:24, {}",
-            "mov qword ptr gs:16, 0",
-            in(reg) idx,
-            options(nostack)
-        );
-    }
     let tb = &TSS_AP[idx as usize] as *const TssData as u64;
     let b = tb & !15u64;
     let e = 103u64
@@ -175,6 +169,12 @@ pub fn cur_id() -> u64 {
 pub fn set_cur(id: u64) {
     unsafe {
         core::arch::asm!("mov qword ptr gs:16, {}", in(reg) id, options(nomem, nostack));
+    }
+}
+
+pub fn set_idx(idx: u64) {
+    unsafe {
+        core::arch::asm!("mov qword ptr gs:24, {}", in(reg) idx, options(nomem, nostack));
     }
 }
 

@@ -93,6 +93,8 @@ extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
     };
     log::puts_raw("smp: ap idt\n");
     crate::mm::load_root(crate::mm::paging::kernel_root());
+    crate::cpu::set_idx(idx);
+    crate::cpu::set_cur(0);
     log::puts_raw("smp: ap online\n");
     crate::sched::ap_loop();
 }
