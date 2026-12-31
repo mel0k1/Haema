@@ -30,9 +30,6 @@ impl TssData {
     }
 }
 
-static TSS_AP: [TssData; 8] = [const { TssData::new() }; 8];
-static GDT_AP: [[u64; 7]; 8] = [[0; 7]; 8];
-
 #[repr(C)]
 #[allow(dead_code)]
 pub struct CpuArea {
@@ -40,6 +37,7 @@ pub struct CpuArea {
     pub kstack: AtomicU64,
     pub cur: AtomicU64,
     pub idx: u64,
+    pub rsp0: u64,
 }
 
 impl CpuArea {
@@ -49,6 +47,7 @@ impl CpuArea {
             kstack: AtomicU64::new(0),
             cur: AtomicU64::new(0),
             idx: 0,
+            rsp0: 0,
         }
     }
 }
@@ -114,37 +113,21 @@ pub fn init() {
     log::puts("cpu: syscall/sysret armed\n");
 }
 
-pub fn ap_init(idx: u64) {
+pub fn ap_init(idx: u64, gdt_va: u64) {
     let base = &CPUS[idx as usize] as *const CpuArea as u64;
     wrmsr(MSR_GS_BASE, base);
     wrmsr(MSR_KERNEL_GS, 0);
-    let tb = &TSS_AP[idx as usize] as *const TssData as u64;
-    let b = tb & !15u64;
-    let e = 103u64
-        | ((b & 0xffff) << 16)
-        | (((b >> 16) & 0xff) << 32)
-        | (0x89 << 40)
-        | (((b >> 24) & 0xff) << 56);
-    let g = &GDT_AP[idx as usize] as *const [u64; 7] as *mut u64;
-    unsafe {
-        g.add(1).write_volatile(0x00209a0000000000);
-        g.add(2).write_volatile(0x0000920000000000);
-        g.add(3).write_volatile(e);
-        g.add(4).write_volatile(b >> 32);
-        g.add(5).write_volatile(0x0020f30000000000);
-        g.add(6).write_volatile(0x0020fb0000000000);
-    }
-    let gd = [55u64, g as u64];
     unsafe {
         core::arch::asm!(
             "lgdt [rax]",
-            "ltr ax",
+            "ltr dx",
             "mov ax, 0x10",
             "mov ds, ax",
             "mov es, ax",
             "mov ss, ax",
             "cli",
-            in("rax") gd.as_ptr() as u64,
+            in("rax") gdt_va,
+            in("dx") 0x18u64,
             options(nostack)
         );
     }
@@ -182,15 +165,14 @@ pub fn enter_task(kstack: u64) {
     unsafe {
         core::arch::asm!("mov qword ptr gs:8, {}", in(reg) kstack, options(nomem, nostack));
     }
-    let i = cur_idx();
-    if i == 0 {
+    if cur_idx() == 0 {
         unsafe { arch_set_rsp0(kstack) };
     } else {
+        let rp: u64;
         unsafe {
-            (&TSS_AP[i as usize] as *const TssData as *mut u64)
-                .add(1)
-                .write_volatile(kstack);
+            core::arch::asm!("mov {}, qword ptr gs:32", out(reg) rp, options(nomem, nostack));
         }
+        unsafe { (rp as *mut u64).write_volatile(kstack) };
     }
 }
 
