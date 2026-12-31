@@ -143,13 +143,18 @@ pub fn ap_gdt() {
         let gd = [7u64, p as u64];
         core::arch::asm!(
             "lgdt [rax]",
+            in("rax") gd.as_ptr() as u64,
+            options(nostack)
+        );
+        crate::log::puts_raw("smp: ap lgdt\n");
+        core::arch::asm!(
             "mov ax, 0x10",
             "mov ds, ax",
             "mov es, ax",
             "mov ss, ax",
-            in("rax") gd.as_ptr() as u64,
             options(nostack)
         );
+        crate::log::puts_raw("smp: ap segs\n");
     }
 }
 
