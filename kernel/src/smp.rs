@@ -60,9 +60,13 @@ pub fn start(info: &Handoff) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
+    unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
+    log::puts_raw("smp: ap enter\n");
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
     crate::cpu::ap_init(idx);
+    log::puts_raw("smp: ap gs\n");
     crate::cpu::ap_gdt();
+    log::puts_raw("smp: ap gdt\n");
     unsafe {
         core::arch::asm!(
             "lidt [rax]",
@@ -70,6 +74,7 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
             options(nomem, nostack)
         )
     };
+    log::puts_raw("smp: ap idt\n");
     crate::mm::load_root(crate::mm::paging::kernel_root());
     log::puts_raw("smp: ap online\n");
     crate::sched::ap_loop();
