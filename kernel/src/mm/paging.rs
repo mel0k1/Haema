@@ -260,7 +260,11 @@ pub fn map_range_at_user(root: u64, va: u64, pages: u64, exec: bool) {
     let mut frames = FRAMES.lock();
     let frames = frames.as_mut().expect("frames");
     let utf = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
-    let leaf = if exec { utf } else { utf | PageTableFlags::NO_EXECUTE };
+    let leaf = if exec {
+        PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE
+    } else {
+        utf | PageTableFlags::NO_EXECUTE
+    };
     let l4 = (root + hh) as *mut PageTable;
     let mut i = 0u64;
     while i < pages {
