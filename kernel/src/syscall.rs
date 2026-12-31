@@ -601,7 +601,7 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 let mut i = 0u64;
                 while i < a3 {
                     let p = mm::translate_at(mm::current_root(), a2 + i * 4096);
-                    if p == 0 {
+                    if p == 0 || (i > 0 && (p & !4095) != phys[0] + i * 4096) {
                         bad = true;
                         break;
                     }

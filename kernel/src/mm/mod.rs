@@ -320,36 +320,25 @@ pub fn shared_page_lookup(recv: u64, slot: u64, phys0: u64) -> (u64, u64) {
     (0, 0)
 }
 
-fn shared_drop_sender(root: u64) {
-    let mut maps = SHARED_MAPS.lock();
-    let mut i = 0;
-    while i < maps.0 {
-        let (sr, rr, va, pages, _) = maps.1[i];
-        if sr == root {
-            let mut k = 0u64;
-            while k < pages {
-                paging::unmap_page_at(rr, va + k * 4096);
-                if paging::pcid_on() {
-                    paging::invpcid_addr(pcid_of(rr), va + k * 4096);
-                }
-                k += 1;
-            }
-            let last = maps.0 - 1;
-            maps.1[i] = maps.1[last];
-            maps.0 -= 1;
-        } else {
-            i += 1;
-        }
-    }
-}
 
 pub fn free_user_tree(root: u64) {
-    shared_drop_sender(root);
+    let mut skip: [u64; 256] = [0; 256];
+    let mut ns = 0usize;
     {
         let mut maps = SHARED_MAPS.lock();
         let mut i = 0;
         while i < maps.0 {
-            if maps.1[i].1 == root {
+            let (sr, rr, va, pages, phys0) = maps.1[i];
+            if sr == root {
+                let mut k = 0u64;
+                while k < pages && ns < 256 {
+                    skip[ns] = phys0 + k * 4096;
+                    ns += 1;
+                    k += 1;
+                }
+                maps.1[i].0 = rr;
+                i += 1;
+            } else if rr == root {
                 let last = maps.0 - 1;
                 maps.1[i] = maps.1[last];
                 maps.0 -= 1;
@@ -358,7 +347,7 @@ pub fn free_user_tree(root: u64) {
             }
         }
     }
-    paging::free_user_tree(root);
+    paging::free_user_tree(root, &skip[..ns]);
     if paging::pcid_on() {
         ROOT_PCIDS.lock().retain(|(r, _)| *r != root);
     }

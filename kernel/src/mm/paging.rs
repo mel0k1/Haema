@@ -524,7 +524,7 @@ pub fn translate_at(root: u64, va: u64) -> u64 {
     walk(root).unwrap_or(0)
 }
 
-pub fn free_user_tree(root: u64) {
+pub fn free_user_tree(root: u64, skip: &[u64]) {
     let hh = HH.load(Ordering::Relaxed);
     let mut frames = FRAMES.lock();
     let frames = frames.as_mut().expect("frames");
@@ -555,7 +555,10 @@ pub fn free_user_tree(root: u64) {
                             while i1 < 512 {
                                 let e1 = &l1[i1];
                                 if e1.flags().contains(PageTableFlags::PRESENT) {
-                                    frames.free(e1.addr().as_u64());
+                                    let p = e1.addr().as_u64();
+                                    if !skip.contains(&p) {
+                                        frames.free(p);
+                                    }
                                 }
                                 i1 += 1;
                             }
