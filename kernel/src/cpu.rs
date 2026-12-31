@@ -8,12 +8,21 @@ use crate::log;
 pub struct CpuArea {
     pub user_rsp: AtomicU64,
     pub kstack: AtomicU64,
+    pub cur: AtomicU64,
 }
 
-pub static CPU: CpuArea = CpuArea {
-    user_rsp: AtomicU64::new(0),
-    kstack: AtomicU64::new(0),
-};
+impl CpuArea {
+    pub const fn new() -> Self {
+        CpuArea {
+            user_rsp: AtomicU64::new(0),
+            kstack: AtomicU64::new(0),
+            cur: AtomicU64::new(0),
+        }
+    }
+}
+
+pub static CPUS: [CpuArea; 8] = [const { CpuArea::new() }; 8];
+static CUR_IDX: AtomicU64 = AtomicU64::new(0);
 
 const MSR_STAR: u32 = 0xc0000081;
 const MSR_LSTAR: u32 = 0xc0000082;
@@ -62,28 +71,76 @@ fn wrmsr(msr: u32, v: u64) {
     }
 }
 
-pub fn set_user_gs() {
-    
-    
-    wrmsr(MSR_GS_BASE, &CPU as *const CpuArea as u64);
-    wrmsr(MSR_KERNEL_GS, 0);
-}
-
-pub fn enter_task(kstack_top: u64) {
-    CPU.kstack.store(kstack_top, Ordering::Relaxed);
-    unsafe { arch_set_rsp0(kstack_top) };
-}
-
 pub fn init() {
-    let base = &CPU as *const CpuArea as u64;
-    wrmsr(MSR_GS_BASE, base);
-    wrmsr(MSR_KERNEL_GS, 0);
+    ap_init(0);
     wrmsr(MSR_STAR, (USER_STAR_BASE << 48) | (KERNEL_CS << 32));
     wrmsr(MSR_LSTAR, haema_syscall_entry as *const () as usize as u64);
     wrmsr(MSR_SFMASK, SFMASK);
     let efer = rdmsr(MSR_EFER) | MSR_EFER_SCE;
     wrmsr(MSR_EFER, efer);
     log::puts("cpu: syscall/sysret armed\n");
+}
+
+pub fn ap_init(idx: u64) {
+    CUR_IDX.store(idx, Ordering::Relaxed);
+    let base = &CPUS[idx as usize] as *const CpuArea as u64;
+    wrmsr(MSR_GS_BASE, base);
+    wrmsr(MSR_KERNEL_GS, 0);
+}
+
+pub fn cur_idx() -> u64 {
+    CUR_IDX.load(Ordering::Relaxed)
+}
+
+pub fn cur_id() -> u64 {
+    CPUS[CUR_IDX.load(Ordering::Relaxed) as usize]
+        .cur
+        .load(Ordering::Relaxed)
+}
+
+pub fn set_cur(id: u64) {
+    CPUS[CUR_IDX.load(Ordering::Relaxed) as usize]
+        .cur
+        .store(id, Ordering::Relaxed);
+}
+
+pub fn enter_task(kstack: u64) {
+    let i = CUR_IDX.load(Ordering::Relaxed) as usize;
+    CPUS[i].kstack.store(kstack, Ordering::Relaxed);
+    if i == 0 {
+        unsafe { arch_set_rsp0(kstack) };
+    }
+}
+
+pub fn ap_gdt() {
+    static mut GDT_AP: [u64; 8] = [
+        0,
+        0x00af9a000000ffff,
+        0x00cf92000000ffff,
+        0,
+        0,
+        0x0040f3000000ffff,
+        0x0020f3000000ffff,
+        0,
+    ];
+    unsafe {
+        let p = core::ptr::addr_of!(GDT_AP) as *const u64;
+        let gd = [7u64, p as u64];
+        core::arch::asm!(
+            "lgdt (%rax)",
+            "pushq $0x08",
+            "leaq 9f(%rip), %rax",
+            "pushq %rax",
+            "lretq",
+            "9:",
+            "movw $0x10, %ax",
+            "movw %ax, %ds",
+            "movw %ax, %es",
+            "movw %ax, %ss",
+            in("rax") gd.as_ptr() as u64,
+            options(nostack, att_syntax)
+        );
+    }
 }
 
 #[unsafe(naked)]

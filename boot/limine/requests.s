@@ -36,6 +36,11 @@ limine.stack_request:
 .quad 0, 0, 65536
 
 .align 8
+limine.smp_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x4381f32c95a67b82, 0x0000000000000000
+.quad 0, 0
+
+.align 8
 limine.module_request:
 .quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x3e7e279702be32af, 0xca1c4f3bd1280cee
 .quad 0, 0

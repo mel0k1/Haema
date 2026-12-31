@@ -1,0 +1,60 @@
+use core::sync::atomic::{AtomicU64, Ordering};
+
+use crate::handoff::Handoff;
+use crate::log;
+
+static IDT: AtomicU64 = AtomicU64::new(0);
+
+pub fn start(info: &Handoff) {
+    IDT.store(info.idt_ptr(), Ordering::Relaxed);
+    let arr = info.smp_cpus_ptr();
+    let n = info.smp_cpu_count();
+    if arr == 0 || n == 0 {
+        log::puts_raw("smp: none\n");
+        return;
+    }
+    let mut armed = 0u64;
+    let mut i = 0u64;
+    while i < n {
+        let c = unsafe { ((arr + i * 8) as *const u64).read_volatile() };
+        if c == 0 {
+            i += 1;
+            continue;
+        }
+        let flags = unsafe { ((c + 16) as *const u64).read_volatile() };
+        if flags & 1 == 0 {
+            unsafe {
+                ((c + 16) as *mut u64).write_volatile(haema_ap_entry as *const () as usize as u64);
+            }
+            armed += 1;
+        }
+        i += 1;
+    }
+    let mut msg: [u8; 32] = [0; 32];
+    let mut mp = 0usize;
+    for ch in b"smp: armed " {
+        msg[mp] = *ch;
+        mp += 1;
+    }
+    mp += crate::sched::put_dec_buf(armed, &mut msg[mp..]);
+    msg[mp] = b'\n';
+    mp += 1;
+    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
+    let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
+    crate::cpu::ap_init(idx);
+    crate::cpu::ap_gdt();
+    unsafe {
+        core::arch::asm!(
+            "lidt (%rax)",
+            in("rax") IDT.load(Ordering::Relaxed),
+            options(nomem, nostack, att_syntax)
+        )
+    };
+    crate::mm::load_root(crate::mm::paging::kernel_root());
+    log::puts_raw("smp: ap online\n");
+    crate::sched::ap_loop();
+}

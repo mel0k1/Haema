@@ -11,8 +11,9 @@ use crate::mm;
 pub const QUANTUM: u64 = 10;
 
 static QUANTUM_LEFT: AtomicU64 = AtomicU64::new(QUANTUM);
-static BLOCK_REQ: AtomicU64 = AtomicU64::new(0);
-static BLOCK_SNAP: AtomicU64 = AtomicU64::new(0);
+const MAX_CPUS: usize = 8;
+static BLOCK_REQ: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+static BLOCK_SNAP: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static WAKE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const STACK_PAGES: u64 = 16;
@@ -52,7 +53,6 @@ pub struct Scheduler {
     qhead: usize,
     qtail: usize,
     wait_mbox: Vec<u64>,
-    current: u64,
 }
 
 impl Scheduler {
@@ -63,7 +63,6 @@ impl Scheduler {
             qhead: 0,
             qtail: 0,
             wait_mbox: Vec::new(),
-            current: 0,
         }
     }
 
@@ -103,15 +102,15 @@ pub fn task_count() -> u64 {
 }
 
 pub fn current_id() -> u64 {
-    SCHED.lock().current
+    cpu::cur_id()
 }
 
 pub fn current_mod() -> u64 {
-    let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     if cur == 0 {
         return u64::MAX;
     }
+    let s = SCHED.lock();
     match s.tasks[(cur - 1) as usize].as_ref() {
         Some(t) => t.mod_idx,
         None => u64::MAX,
@@ -223,7 +222,7 @@ pub fn dispatch() -> ! {
             t.ctx
         };
         let root = s.get(id).root;
-        s.current = id;
+        cpu::set_cur(id);
         let kstack = s.get(id).kstack;
         mm::load_root(root);
         cpu::enter_task(kstack);
@@ -256,7 +255,7 @@ pub fn task_mbox(id: u64) -> u64 {
 
 pub fn stash_current(m: crate::ipc::Message) {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     let t = s.get(cur);
     if t.pending_len < PENDING_CAP {
         t.pending[t.pending_len] = m;
@@ -267,7 +266,7 @@ pub fn stash_current(m: crate::ipc::Message) {
 
 pub fn take_pending_current() -> Option<crate::ipc::Message> {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     let t = s.get(cur);
     if t.pending_len == 0 {
         return None;
@@ -286,25 +285,25 @@ pub fn take_pending_current() -> Option<crate::ipc::Message> {
 
 pub fn take_reply_current() -> Option<crate::ipc::Message> {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     s.get(cur).reply.take()
 }
 
 pub fn current_mbox() -> u64 {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     s.get(cur).mbox
 }
 
 pub fn current_caps() -> u64 {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     s.get(cur).caps
 }
 
 pub fn fork_current(frame: *mut u64) -> u64 {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     let (caps, mod_idx, root) = {
         let t = s.get(cur);
         (t.caps, t.mod_idx, t.root)
@@ -401,8 +400,9 @@ pub fn revoke_caps(mbox: u64, caps: u64) -> bool {
 }
 
 pub fn block_on_mailbox(mbox: u64) {
-    BLOCK_SNAP.store(WAKE_SEQ.load(Ordering::SeqCst), Ordering::SeqCst);
-    BLOCK_REQ.store(mbox, Ordering::SeqCst);
+    let idx = cpu::cur_idx() as usize;
+    BLOCK_SNAP[idx].store(WAKE_SEQ.load(Ordering::SeqCst), Ordering::SeqCst);
+    BLOCK_REQ[idx].store(mbox, Ordering::SeqCst);
     unsafe { core::arch::asm!("int 0x40", options(nomem, nostack)) };
 }
 
@@ -466,7 +466,7 @@ fn switch_to(s: &mut Scheduler, nid: u64) -> u64 {
         t.ctx
     };
     let root = s.get(nid).root;
-    s.current = nid;
+    cpu::set_cur(nid);
     let kstack = s.get(nid).kstack;
     mm::load_root(root);
     cpu::enter_task(kstack);
@@ -476,18 +476,18 @@ fn switch_to(s: &mut Scheduler, nid: u64) -> u64 {
 
 pub fn mark_syscall(on: bool) {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     s.get(cur).sysc = on;
 }
 
 pub fn set_sysnum(num: u64) {
     let mut s = SCHED.lock();
-    let cur = s.current;
+    let cur = cpu::cur_id();
     s.get(cur).sysnum = num;
 }
 
 fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
-    let cur = s.current;
+    let cur = cpu::cur_id();
     if cur == 0 {
         return 0;
     }
@@ -523,9 +523,10 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
 }
 
 pub fn yield_handler(frame: *mut u64) -> u64 {
-    let mbox = BLOCK_REQ.swap(0, Ordering::SeqCst);
+    let idx = cpu::cur_idx() as usize;
+    let mbox = BLOCK_REQ[idx].swap(0, Ordering::SeqCst);
     let mut s = SCHED.lock();
-    if mbox != 0 && WAKE_SEQ.load(Ordering::SeqCst) != BLOCK_SNAP.load(Ordering::SeqCst) {
+    if mbox != 0 && WAKE_SEQ.load(Ordering::SeqCst) != BLOCK_SNAP[idx].load(Ordering::SeqCst) {
         return 0;
     }
     pick_next(&mut s, frame, mbox)
@@ -534,7 +535,7 @@ pub fn yield_handler(frame: *mut u64) -> u64 {
 pub fn kill_current(frame: *mut u64) -> u64 {
     let next = {
         let mut s = SCHED.lock();
-        let cur = s.current;
+        let cur = cpu::cur_id();
         let t_mbox = s.get(cur).mbox;
         let dead_root = s.get(cur).root;
         let dead_kstack = s.get(cur).kstack;
@@ -594,7 +595,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
     let mut dead_root: u64 = 0;
     {
         let mut s = SCHED.lock();
-        let cur = s.current;
+        let cur = cpu::cur_id();
         let (mod_idx, caps, t_mbox, root_in, kstack_in) = {
             let i = (cur - 1) as usize;
             match s.tasks[i].as_ref() {
@@ -737,4 +738,36 @@ pub fn tick(frame: *mut u64) -> u64 {
         }
     };
     pick_next(&mut s, frame, 0)
+}
+
+
+pub fn ap_loop() -> ! {
+    loop {
+        let next = {
+            let mut s = SCHED.lock();
+            match s.pop() {
+                Some(id) => {
+                    let (ctx, kstack, root) = {
+                        let t = s.get(id);
+                        t.state = RUNNING;
+                        (t.ctx, t.kstack, t.root)
+                    };
+                    cpu::set_cur(id);
+                    mm::load_root(root);
+                    cpu::enter_task(kstack);
+                    let f = ctx & !1;
+                    let flp = (f + 19 * 8) as *mut u64;
+                    unsafe {
+                        flp.write_volatile(flp.read_volatile() & !0x200);
+                    }
+                    f
+                }
+                None => 0,
+            }
+        };
+        if next != 0 {
+            unsafe { enter_first(next) };
+        }
+        core::hint::spin_loop();
+    }
 }

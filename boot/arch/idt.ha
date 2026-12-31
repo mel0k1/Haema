@@ -37,6 +37,10 @@ fn set_gate(i: u64, h: u64, ist: u8) void = {
         g.offset_hi = (h >> 32): u32;
 };
 
+export fn idt_base() uintptr = {
+        return &gates: uintptr;
+};
+
 export fn init_idt() void = {
         for (let i = 0u64; i < 65; i += 1) {
                 const ist: u8 = if (i == 2 || i == 8) 1u8 else 0u8;

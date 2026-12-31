@@ -15,6 +15,10 @@ export type info = struct {
 	grants_len: u64,
 	kernel_file_ptr: uintptr,
 	kernel_file_size: u64,
+	smp_cpus_ptr: uintptr,
+	smp_cpu_count: u64,
+	smp_aps: u64,
+	idt_ptr: uintptr,
 };
 
 @symbol("haema_main") fn haema_main(h: *info) never;

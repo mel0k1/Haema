@@ -2,6 +2,8 @@ use arch;
 use handoff;
 use rt;
 
+@symbol("haema_ap_entry") const haema_ap_entry: u64;
+
 export type request = struct {
         id: [4]u64,
         revision: u64,
@@ -63,11 +65,27 @@ type kfile_response = struct {
         file: nullable *limine_file,
 };
 
+export type smp_cpu = struct {
+        processor_id: u32,
+        lapic_id: u32,
+        flags: u64,
+        goto_address: u64,
+        extra_argument: u64,
+};
+
+type smp_response = struct {
+        revision: u64,
+        flags: u64,
+        cpu_count: u64,
+        cpus: nullable *[*]*smp_cpu,
+};
+
 @symbol("limine.hhdm_request") const hhdm_request: request;
 @symbol("limine.memmap_request") const memmap_request: request;
 @symbol("limine.fb_request") const fb_request: request;
 @symbol("limine.kaddr_request") const kaddr_request: request;
 @symbol("limine.kfile_request") const kfile_request: request;
+@symbol("limine.smp_request") const smp_request: request;
 @symbol("limine.stack_request") const stack_request: request;
 @symbol("limine.module_request") const module_request: request;
 
@@ -172,12 +190,36 @@ export fn collect() handoff::info = {
                 kfile_ptr = f.address: uintptr;
                 kfile_size = f.fsize;
         };
+        let sm = match (response(&smp_request)) {
+        case void =>
+                die("limine: no smp response");
+        case let p: *opaque =>
+                yield p: *smp_response;
+        };
+        let aps = 0u64;
+        let cpus_ptr = 0: uintptr;
+        if (sm.cpu_count > 0 && sm.cpus is null == false) {
+                const carr = (sm.cpus as *[*]*smp_cpu);
+                cpus_ptr = (carr as uintptr);
+                for (let i = 0u64; i < sm.cpu_count; i += 1) {
+                        const c = carr[i];
+                        if (c.flags & 1 == 0) {
+                                c.goto_address = haema_ap_entry;
+                                c.extra_argument = aps;
+                                aps += 1;
+                        };
+                };
+        };
         const info = handoff::info {
                 hhdm_offset = hh,
                 kernel_phys = ka.physical_base,
                 kernel_virt = ka.virtual_base,
                 kernel_file_ptr = kfile_ptr,
                 kernel_file_size = kfile_size,
+                smp_cpus_ptr = cpus_ptr,
+                smp_cpu_count = sm.cpu_count,
+                smp_aps = aps,
+                idt_ptr = arch::idt_base(),
                 fb_addr = screen.address: uintptr,
                 fb_width = screen.width,
                 fb_height = screen.height,

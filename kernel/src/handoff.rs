@@ -17,6 +17,10 @@ pub struct Handoff {
     grants_len: u64,
     kernel_file_ptr: u64,
     kernel_file_size: u64,
+    smp_cpus_ptr: u64,
+    smp_cpu_count: u64,
+    smp_aps: u64,
+    idt_ptr: u64,
 }
 
 #[repr(C)]
@@ -126,6 +130,18 @@ impl Handoff {
 
     pub fn kernel_file_ptr(&self) -> u64 {
         self.kernel_file_ptr
+    }
+
+    pub fn smp_cpus_ptr(&self) -> u64 {
+        self.smp_cpus_ptr
+    }
+
+    pub fn smp_cpu_count(&self) -> u64 {
+        self.smp_cpu_count
+    }
+
+    pub fn idt_ptr(&self) -> u64 {
+        self.idt_ptr
     }
 
     pub fn fb_addr(&self) -> u64 {
