@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_OPEN, S_PAGE_SEND, S_PORT_IN, S_PORT_OUT, S_READ, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_TX, dec, exit, klog, pack64, sys};
+use haemalib::{CAP_IO, CAP_NET, S_CAP_GRANT, S_CAP_REVOKE, S_CLOSE, S_FORK, S_OPEN, S_PAGE_SEND, S_PORT_IN, S_PORT_OUT, S_READ, S_RECV, S_SEND, S_WHOIS, S_WRITE, S_YIELD, WIRE_DATA, WIRE_LITMUS, WIRE_TX, dec, exit, klog, pack64, sys};
 
 #[repr(C, align(4096))]
 struct TxPage([u8; 4096]);
@@ -31,6 +31,74 @@ fn page_test() {
     } else {
         klog(b"hello: page send failed\n");
         exit(10);
+    }
+}
+
+
+fn fork_test() {
+    let pid = sys(S_FORK, 0, 0, 0);
+    if pid == 0 {
+        klog(b"hello: fork child ok\n");
+        exit(21);
+    } else if pid > 0 {
+        klog(b"hello: fork parent ok\n");
+    } else {
+        klog(b"hello: fork failed\n");
+        exit(11);
+    }
+}
+
+fn litmus_test() {
+    let mbox = loop {
+        let nm = b"kjournal";
+        let w = sys(S_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
+        if w > 0 {
+            break w as u64;
+        }
+        sys(S_YIELD, 0, 0, 0);
+    };
+    let own = loop {
+        let nm = b"hello";
+        let w = sys(S_WHOIS, nm.as_ptr() as u64, nm.len() as u64, 0);
+        if w > 0 {
+            break w as u64;
+        }
+        sys(S_YIELD, 0, 0, 0);
+    };
+    let mut m = [0u64; 5];
+    let mut got = 0u64;
+    let mut ordered = true;
+    let n = 500u64;
+    let mut i = 0u64;
+    while i < n {
+        let h = [WIRE_LITMUS, i, 0, 0, own];
+        while sys(S_SEND, mbox, h.as_ptr() as u64, 0) < 0 {
+            sys(S_YIELD, 0, 0, 0);
+        }
+        let mut got_back = false;
+        while !got_back {
+            match sys(S_RECV, m.as_mut_ptr() as u64, 0, 0) {
+                0 => {
+                    if m[0] == WIRE_LITMUS {
+                        if m[1] != i {
+                            ordered = false;
+                        }
+                        got += 1;
+                        got_back = true;
+                    }
+                }
+                _ => {
+                    sys(S_YIELD, 0, 0, 0);
+                }
+            }
+        }
+        i += 1;
+    }
+    if got == n && ordered {
+        klog(b"hello: litmus ok 500\n");
+    } else {
+        klog(b"hello: litmus bad\n");
+        exit(12);
     }
 }
 
@@ -159,6 +227,8 @@ fn run() -> ! {
     }
     klog(b"hello: cap revoke ok\n");
     page_test();
+    fork_test();
+    litmus_test();
     send_record_tx();
     exit(0);
 }

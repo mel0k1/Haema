@@ -257,6 +257,12 @@ fn pcid_of(root: u64) -> u64 {
         .unwrap_or(1)
 }
 
+pub fn fork_tree(root: u64) -> u64 {
+    let child = paging::new_user_root();
+    paging::fork_user_tree(root, child);
+    child
+}
+
 pub fn map_user_at_root(root: u64, va: u64, pages: u64, exec: bool) {
     paging::map_range_at_user(root, va, pages, exec);
 }

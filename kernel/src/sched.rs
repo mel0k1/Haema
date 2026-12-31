@@ -302,6 +302,54 @@ pub fn current_caps() -> u64 {
     s.get(cur).caps
 }
 
+pub fn fork_current(frame: *mut u64) -> u64 {
+    let mut s = SCHED.lock();
+    let cur = s.current;
+    let (caps, mod_idx, root) = {
+        let t = s.get(cur);
+        (t.caps, t.mod_idx, t.root)
+    };
+    let child_root = crate::mm::fork_tree(root);
+    let i = match s.tasks.iter().position(|t| t.is_none()) {
+        Some(i) => i,
+        None => {
+            s.tasks.push(None);
+            s.wait_mbox.push(0);
+            s.tasks.len() - 1
+        }
+    };
+    let id = (i + 1) as u64;
+    let stack = mm::alloc_stack(STACK_PAGES);
+    let top = stack + STACK_PAGES * 4096;
+    let base = top - (FRAME_SLOTS as u64 * 8);
+    unsafe {
+        let srcp = frame as *const u64;
+        let dst = base as *mut u64;
+        for k in 0..FRAME_SLOTS {
+            dst.add(k).write_volatile(srcp.add(k).read_volatile());
+        }
+        dst.add(15).write_volatile(0);
+    }
+    let mbox = ipc::create();
+    s.tasks[i] = Some(Box::new(Task {
+        state: READY,
+        ctx: base,
+        kstack: top,
+        mbox,
+        caps,
+        sysc: false,
+        sysnum: 0,
+        page_next: 0,
+        mod_idx,
+        root: child_root,
+        pending: [const { crate::ipc::Message { words: [0; 5] } }; PENDING_CAP],
+        pending_len: 0,
+        reply: None,
+    }));
+    s.push(id);
+    id
+}
+
 pub fn page_target(mbox: u64) -> (u64, u64) {
     let mut s = SCHED.lock();
     let mut i = 0usize;

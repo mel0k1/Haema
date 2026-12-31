@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use haemalib::{PAGE_IN_BASE, S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_PAGE_MAP, S_READ, S_RECV, S_REG_FETCH, S_REG_LOAD, S_REG_PULL, S_REG_PUSH, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_PAGE, WIRE_TX, klog, put_dec, sys};
+use haemalib::{PAGE_IN_BASE, S_CLOSE, S_JFEED, S_JLAST, S_JLOAD, S_JSNAP, S_NET_TIME, S_OPEN, S_PAGE_MAP, S_READ, S_RECV, S_REG_FETCH, S_REG_LOAD, S_REG_PULL, S_REG_PUSH, S_WRITE, S_YIELD, WIRE_BATCH, WIRE_DATA, WIRE_IDLE, WIRE_LITMUS, WIRE_PAGE, WIRE_TX, klog, put_dec, sys};
 
 
 const LOG_PATH: &[u8] = b"/var/log/klog.jsonl";
@@ -510,6 +510,13 @@ fn run() -> ! {
                     TX_NO = m[1];
                     TX_LEN = 0;
                     TX_WANT = m[3];
+                }
+            }
+        } else if m[0] == WIRE_LITMUS {
+            if m[4] != 0 {
+                let back = [WIRE_LITMUS, m[1], 0, 0, 0];
+                while sys(S_SEND, m[4], back.as_ptr() as u64, 0) < 0 {
+                    sys(S_YIELD, 0, 0, 0);
                 }
             }
         } else if m[0] == WIRE_PAGE {

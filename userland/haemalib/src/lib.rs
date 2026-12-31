@@ -39,6 +39,8 @@ pub const S_CAP_GRANT: u64 = 35;
 pub const S_CAP_REVOKE: u64 = 36;
 pub const S_PAGE_SEND: u64 = 37;
 pub const S_PAGE_MAP: u64 = 38;
+pub const S_FORK: u64 = 39;
+pub const WIRE_LITMUS: u64 = 0x117a_0001;
 pub const WIRE_PAGE: u64 = 0x9a6e_0001;
 pub const PAGE_IN_BASE: u64 = 0x5000_0000;
 

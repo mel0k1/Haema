@@ -530,6 +530,71 @@ pub fn translate_at(root: u64, va: u64) -> u64 {
     walk(root).unwrap_or(0)
 }
 
+pub fn fork_user_tree(src: u64, dst: u64) {
+    let hh = HH.load(Ordering::Relaxed);
+    let mut frames = FRAMES.lock();
+    let frames = frames.as_mut().expect("frames");
+    let s4 = unsafe { &mut *((src + hh) as *mut PageTable) };
+    let d4 = unsafe { &mut *((dst + hh) as *mut PageTable) };
+    let mut i4 = 0usize;
+    while i4 < 256 {
+        let e4 = &s4[i4];
+        if e4.flags().contains(PageTableFlags::PRESENT)
+            && !e4.flags().contains(PageTableFlags::HUGE_PAGE)
+        {
+            let flags4 = e4.flags();
+            let l3s = e4.addr().as_u64();
+            let l3d = ensure_child(d4, i4, flags4, frames, hh);
+            let s3 = unsafe { &mut *((l3s + hh) as *mut PageTable) };
+            let mut i3 = 0usize;
+            while i3 < 512 {
+                let e3 = &s3[i3];
+                if e3.flags().contains(PageTableFlags::PRESENT)
+                    && !e3.flags().contains(PageTableFlags::HUGE_PAGE)
+                {
+                    let flags3 = e3.flags();
+                    let l2s = e3.addr().as_u64();
+                    let l2d = ensure_child(l3d, i3, flags3, frames, hh);
+                    let s2 = unsafe { &mut *((l2s + hh) as *mut PageTable) };
+                    let mut i2 = 0usize;
+                    while i2 < 512 {
+                        let e2 = &s2[i2];
+                        if e2.flags().contains(PageTableFlags::PRESENT)
+                            && !e2.flags().contains(PageTableFlags::HUGE_PAGE)
+                        {
+                            let flags2 = e2.flags();
+                            let l1s = e2.addr().as_u64();
+                            let l1d = ensure_child(l2d, i2, flags2, frames, hh);
+                            let s1 = unsafe { &mut *((l1s + hh) as *mut PageTable) };
+                            let mut i1 = 0usize;
+                            while i1 < 512 {
+                                let e1 = &s1[i1];
+                                if e1.flags().contains(PageTableFlags::PRESENT) {
+                                    let flags1 = e1.flags();
+                                    let old = e1.addr().as_u64();
+                                    let neu = frames.alloc().expect("fork frame");
+                                    unsafe {
+                                        core::ptr::copy_nonoverlapping(
+                                            (old + hh) as *const u8,
+                                            (neu + hh) as *mut u8,
+                                            4096,
+                                        )
+                                    };
+                                    l1d[i1].set_addr(PhysAddr::new(neu), flags1);
+                                }
+                                i1 += 1;
+                            }
+                        }
+                        i2 += 1;
+                    }
+                }
+                i3 += 1;
+            }
+        }
+        i4 += 1;
+    }
+}
+
 pub fn free_user_tree(root: u64, skip: &[u64]) {
     let hh = HH.load(Ordering::Relaxed);
     let mut frames = FRAMES.lock();
