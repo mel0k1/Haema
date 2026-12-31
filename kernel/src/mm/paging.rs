@@ -16,6 +16,7 @@ pub struct Vm {
 pub static FRAMES: Mutex<Option<FrameAlloc>> = Mutex::new(None);
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
 pub static HH: AtomicU64 = AtomicU64::new(0);
+static PCIDE: AtomicU64 = AtomicU64::new(0);
 
 pub const KERNEL_MAP_BYTES: u64 = 0x800000;
 
@@ -216,12 +217,80 @@ pub fn switch_cr3(new_l4: u64) {
     unsafe { Cr3::write(frame, Cr3Flags::empty()) };
 }
 
+pub fn cr3_write_raw(v: u64) {
+    unsafe { core::arch::asm!("mov cr3, {}", in(reg) v, options(nomem)) };
+}
+
+pub fn pcid_supported() -> bool {
+    let a: u32;
+    let c: u32;
+    unsafe {
+        core::arch::asm!(
+            "push rbx",
+            "cpuid",
+            "pop rbx",
+            inout("eax") 1u32 => a,
+            out("ecx") c,
+            lateout("edx") _,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    c & (1 << 17) != 0
+}
+
+pub fn pcid_on() -> bool {
+    PCIDE.load(Ordering::Relaxed) != 0
+}
+
+pub fn enable_pcid() {
+    if !pcid_supported() {
+        crate::log::puts_raw("pcid: off\n");
+        return;
+    }
+    let mut cr4: u64;
+    unsafe { core::arch::asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack)) };
+    if cr4 & (1 << 17) == 0 {
+        cr4 |= 1 << 17;
+        unsafe { core::arch::asm!("mov cr4, {}", in(reg) cr4, options(nomem)) };
+    }
+    PCIDE.store(1, Ordering::Relaxed);
+    crate::log::puts_raw("pcid: on\n");
+}
+
+pub fn cr3_write_tagged(frame: u64, pcid: u64) {
+    cr3_write_raw(frame | (pcid & 0xfff) | (1u64 << 63));
+}
+
+pub fn invpcid_all() {
+    let desc = [0u64, 0u64];
+    unsafe {
+        core::arch::asm!(
+            "mov rax, 2",
+            "invpcid rax, [rcx]",
+            in("rcx") desc.as_ptr() as u64,
+            options(nostack)
+        );
+    }
+}
+
+pub fn rdtsc() -> u64 {
+    let lo: u32;
+    let hi: u32;
+    unsafe { core::arch::asm!("rdtsc", out("eax") lo, out("edx") hi, options(nomem, nostack)) };
+    ((hi as u64) << 32) | lo as u64
+}
+
+pub fn kernel_root() -> u64 {
+    KERNEL_ROOT.load(Ordering::Relaxed)
+}
+
 pub fn init(info: &Handoff) -> Vm {
     let hhdm = info.hhdm_offset();
     crate::handoff::snapshot(info);
     let mut frames = FrameAlloc::new(info);
     let new_l4 = build_root(info, &mut frames, hhdm);
     switch_cr3(new_l4);
+    enable_pcid();
     frame::reserve_tables(new_l4, hhdm);
     for i in 0..crate::handoff::modules_snap_len() as usize {
         let m = crate::handoff::module_snap(i);

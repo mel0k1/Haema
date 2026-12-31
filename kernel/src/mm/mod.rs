@@ -25,6 +25,8 @@ static STACK_FREE: spin::Mutex<Vec<u64>> = spin::Mutex::new(Vec::new());
 static HHDM: AtomicU64 = AtomicU64::new(0);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
 static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
+static ROOT_PCIDS: spin::Mutex<Vec<(u64, u64)>> = spin::Mutex::new(Vec::new());
+static PCID_NEXT: AtomicU64 = AtomicU64::new(2);
 
 pub const WINDOW_VA: u64 = 0xffff_b000_0000_0000;
 pub const WINDOW_PAGES: usize = 32;
@@ -124,6 +126,36 @@ pub fn selftest() {
     } else {
         log::puts("mm: heap probe failed\n");
     }
+    bench_cr3();
+}
+
+fn bench_cr3() {
+    let root = paging::kernel_root();
+    let frame = root & !0xfff;
+    let n = 1000u64;
+    let t0 = paging::rdtsc();
+    let mut i = 0u64;
+    while i < n {
+        paging::cr3_write_raw(frame);
+        i += 1;
+    }
+    let t1 = paging::rdtsc();
+    log::puts_raw("bench cr3 flush ");
+    log::dec_raw((t1 - t0) / n);
+    log::puts_raw(" cyc\n");
+    if paging::pcid_on() {
+        let pcid = pcid_of(root);
+        let t2 = paging::rdtsc();
+        let mut j = 0u64;
+        while j < n {
+            paging::cr3_write_tagged(frame, pcid);
+            j += 1;
+        }
+        let t3 = paging::rdtsc();
+        log::puts_raw("bench cr3 tagged ");
+        log::dec_raw((t3 - t2) / n);
+        log::puts_raw(" cyc\n");
+    }
 }
 
 pub fn alloc_stack(pages: u64) -> u64 {
@@ -197,7 +229,27 @@ pub fn hhdm_off() -> u64 {
 }
 
 pub fn new_user_root() -> u64 {
-    paging::new_user_root()
+    let root = paging::new_user_root();
+    if paging::pcid_on() {
+        let mut m = ROOT_PCIDS.lock();
+        if PCID_NEXT.load(Ordering::Relaxed) >= 4095 {
+            paging::invpcid_all();
+            PCID_NEXT.store(2, Ordering::Relaxed);
+            m.clear();
+        }
+        let pcid = PCID_NEXT.fetch_add(1, Ordering::Relaxed);
+        m.push((root, pcid));
+    }
+    root
+}
+
+fn pcid_of(root: u64) -> u64 {
+    ROOT_PCIDS
+        .lock()
+        .iter()
+        .find(|(r, _)| *r == root)
+        .map(|(_, p)| *p)
+        .unwrap_or(1)
 }
 
 pub fn map_user_at_root(root: u64, va: u64, pages: u64, exec: bool) {
@@ -211,12 +263,19 @@ pub fn translate_at(root: u64, va: u64) -> u64 {
 pub fn load_root(root: u64) {
     let prev = CUR_ROOT.swap(root, Ordering::Relaxed);
     if prev != root {
-        paging::switch_cr3(root);
+        if paging::pcid_on() {
+            paging::cr3_write_tagged(root, pcid_of(root));
+        } else {
+            paging::switch_cr3(root);
+        }
     }
 }
 
 pub fn free_user_tree(root: u64) {
-    paging::free_user_tree(root)
+    paging::free_user_tree(root);
+    if paging::pcid_on() {
+        ROOT_PCIDS.lock().retain(|(r, _)| *r != root);
+    }
 }
 
 pub fn window_init(root: u64) {
