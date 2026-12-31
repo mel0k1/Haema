@@ -1,40 +1,14 @@
 use core::ffi::c_void;
 
-use crate::log;
-
+#[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memcpy(dest: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-    let d = dest as u64;
-    let mut n2 = n;
-    if d >= 0x4000_0000 && d < 0x6800_0000 {
-        log::puts_raw("ucopy t=");
-        log::dec_raw(crate::sched::current_id());
-        log::puts_raw(" s=");
-        log::dec_raw(crate::sched::current_sysnum());
-        log::puts_raw(" d=0x");
-        log::hex_raw(d);
-        log::puts_raw(" n=");
-        log::dec_raw(n as u64);
-        log::rawc(b'\n');
-        if d < 0x6001_0000 && d + (n as u64) > 0x6001_0000 {
-            n2 = (0x6001_0000 - d) as usize;
-            log::puts_raw("uclip n=");
-            log::dec_raw(n2 as u64);
-            log::rawc(b'\n');
-        }
-    }
-    unsafe {
-        core::arch::asm!(
-            "rep movsb",
-            in("rdi") dest as usize,
-            in("rsi") src as usize,
-            in("rcx") n2,
-            lateout("rdi") _,
-            lateout("rsi") _,
-            lateout("rcx") _,
-        );
-    }
-    dest
+    core::arch::naked_asm!(
+        "mov rax, rdi",
+        "mov rcx, rdx",
+        "rep movsb",
+        "ret",
+    );
 }
 
 #[unsafe(naked)]
