@@ -15,6 +15,8 @@ pub struct Handoff {
     modules_len: u64,
     grants_ptr: u64,
     grants_len: u64,
+    kernel_file_ptr: u64,
+    kernel_file_size: u64,
 }
 
 #[repr(C)]
@@ -120,6 +122,10 @@ impl Handoff {
 
     pub fn kernel_virt(&self) -> u64 {
         self.kernel_virt
+    }
+
+    pub fn kernel_file_ptr(&self) -> u64 {
+        self.kernel_file_ptr
     }
 
     pub fn fb_addr(&self) -> u64 {

@@ -58,10 +58,16 @@ type addr_response = struct {
         virtual_base: u64,
 };
 
+type kfile_response = struct {
+        revision: u64,
+        file: nullable *limine_file,
+};
+
 @symbol("limine.hhdm_request") const hhdm_request: request;
 @symbol("limine.memmap_request") const memmap_request: request;
 @symbol("limine.fb_request") const fb_request: request;
 @symbol("limine.kaddr_request") const kaddr_request: request;
+@symbol("limine.kfile_request") const kfile_request: request;
 @symbol("limine.stack_request") const stack_request: request;
 @symbol("limine.module_request") const module_request: request;
 
@@ -119,6 +125,12 @@ export fn collect() handoff::info = {
         case let p: *opaque =>
                 yield p: *fb_response;
         };
+        const kf = match (response(&kfile_request)) {
+        case void =>
+                die("limine: no kernel file response");
+        case let p: *opaque =>
+                yield p: *kfile_response;
+        };
         const ka = match (response(&kaddr_request)) {
         case void =>
                 die("limine: no executable address response");
@@ -155,6 +167,18 @@ export fn collect() handoff::info = {
                 hhdm_offset = hh,
                 kernel_phys = ka.physical_base,
                 kernel_virt = ka.virtual_base,
+                kernel_file_ptr = match (kf.file) {
+                case null =>
+                        0: uintptr;
+                case let f: *limine_file =>
+                        f.address: uintptr;
+                },
+                kernel_file_size = match (kf.file) {
+                case null =>
+                        0u64;
+                case let f: *limine_file =>
+                        f.fsize;
+                },
                 fb_addr = screen.address: uintptr,
                 fb_width = screen.width,
                 fb_height = screen.height,

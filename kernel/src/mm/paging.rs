@@ -34,7 +34,7 @@ pub fn build_root(info: &Handoff, frames: &mut FrameAlloc, hhdm: u64) -> u64 {
     let root = unsafe { &mut *((l4_phys + hhdm) as *mut PageTable) };
     let kphys = info.kernel_phys();
     let kvirt = info.kernel_virt();
-    map_kernel_image(root, kphys, kvirt, frames, hhdm);
+    map_kernel_image(root, kphys, kvirt, info.kernel_file_ptr(), frames, hhdm);
     for i in 0..16u64 {
         let va = current_stack_va() - i * 4096;
         let Some(phys) = raw_translate(info, hhdm, va) else {
@@ -75,17 +75,25 @@ fn kernel_seg_flags(f: u32) -> PageTableFlags {
     fl
 }
 
-fn map_kernel_image(root: &mut PageTable, kphys: u64, kvirt: u64, frames: &mut FrameAlloc, hhdm: u64) {
+fn map_kernel_image(
+    root: &mut PageTable,
+    kphys: u64,
+    kvirt: u64,
+    file_ptr: u64,
+    frames: &mut FrameAlloc,
+    hhdm: u64,
+) {
     let pages = (KERNEL_MAP_BYTES / 4096) as usize;
     let mut covered = [0u8; KERNEL_MAP_BYTES as usize / 4096];
     let mut segs = 0usize;
-    let mut base = 0u64;
-    let img_phys = kphys + hhdm;
-    if kread32(img_phys) == 0x464c457f && kread8(img_phys + 4) == 2 && kread16(img_phys + 20) != 0 {
-        base = img_phys;
-    } else if kread32(kvirt) == 0x464c457f && kread8(kvirt + 4) == 2 && kread16(kvirt + 20) != 0 {
-        base = kvirt;
-    }
+    let base = if kread32(file_ptr) == 0x464c457f
+        && kread8(file_ptr + 4) == 2
+        && kread16(file_ptr + 20) != 0
+    {
+        file_ptr
+    } else {
+        0
+    };
     if base != 0 {
         let phoff = kread64(base + 32);
         let phentsize = kread16(base + 54) as u64;
@@ -125,9 +133,7 @@ fn map_kernel_image(root: &mut PageTable, kphys: u64, kvirt: u64, frames: &mut F
             map_page4(root, va, kphys + (i as u64) * 4096, flags_rw(), frames, hhdm);
         }
         crate::log::puts_raw("kernel wx fallback hdr 0x");
-        crate::log::hex_raw(kread32(img_phys) as u64);
-        crate::log::puts_raw(" 0x");
-        crate::log::hex_raw(kread32(kvirt) as u64);
+        crate::log::hex_raw(kread32(file_ptr) as u64);
         crate::log::rawc(b'\n');
     } else {
         for i in 0..pages {

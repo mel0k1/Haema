@@ -26,6 +26,11 @@ limine.kaddr_request:
 .quad 0, 0
 
 .align 8
+limine.kfile_request:
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0xe82dd01cad97e365, 0x0000000000000000
+.quad 0, 0
+
+.align 8
 limine.stack_request:
 .quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x224ef0460a8e8926, 0xe1cb0fc25f46ea3d
 .quad 0, 0, 65536

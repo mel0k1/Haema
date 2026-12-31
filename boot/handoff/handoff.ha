@@ -13,6 +13,8 @@ export type info = struct {
 	modules_len: u64,
 	grants_ptr: uintptr,
 	grants_len: u64,
+	kernel_file_ptr: uintptr,
+	kernel_file_size: u64,
 };
 
 @symbol("haema_main") fn haema_main(h: *info) never;
