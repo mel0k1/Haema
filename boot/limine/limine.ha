@@ -199,18 +199,14 @@ export fn collect() handoff::info = {
         let aps = 0u64;
         let cpus_ptr = 0: uintptr;
         if (sm.cpu_count > 0) {
-                match (sm.cpus) {
-                case null =>
-                        void;
-                case let carr: *[*]*smp_cpu =>
-                        cpus_ptr = (carr as uintptr);
-                        for (let i = 0u64; i < sm.cpu_count; i += 1) {
-                                const c = carr[i];
-                                if (c.flags & 1 == 0) {
-                                        c.goto_address = haema_ap_entry;
-                                        c.extra_argument = aps;
-                                        aps += 1;
-                                };
+                const carr = (sm.cpus as *[*]*smp_cpu);
+                cpus_ptr = (carr as uintptr);
+                for (let i = 0u64; i < sm.cpu_count; i += 1) {
+                        const c = carr[i];
+                        if (c.flags & 1 == 0) {
+                                c.goto_address = haema_ap_entry;
+                                c.extra_argument = aps;
+                                aps += 1;
                         };
                 };
         };
