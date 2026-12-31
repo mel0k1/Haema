@@ -14,18 +14,12 @@ pub fn start(info: &Handoff) {
         log::puts_raw("smp: none\n");
         return;
     }
-    let rev = unsafe { (resp as *const u64).read_volatile() };
-    let (count, cpus) = if rev != 0 {
-        (
-            unsafe { ((resp + 24) as *const u64).read_volatile() },
-            unsafe { ((resp + 32) as *const u64).read_volatile() },
-        )
-    } else {
-        (
-            unsafe { ((resp + 16) as *const u64).read_volatile() },
-            unsafe { ((resp + 24) as *const u64).read_volatile() },
-        )
-    };
+    let mut count = unsafe { ((resp + 24) as *const u64).read_volatile() };
+    let mut cpus = unsafe { ((resp + 32) as *const u64).read_volatile() };
+    if count == 0 || cpus == 0 {
+        count = unsafe { ((resp + 16) as *const u64).read_volatile() };
+        cpus = unsafe { ((resp + 24) as *const u64).read_volatile() };
+    }
     if cpus == 0 || count == 0 {
         log::puts_raw("smp: none\n");
         return;
