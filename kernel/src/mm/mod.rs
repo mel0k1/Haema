@@ -303,6 +303,10 @@ pub fn shared_page_map(sender: u64, recv: u64, va: u64, pages: u64, phys0: u64) 
     }
 }
 
+pub fn shared_len() -> u64 {
+    SHARED_MAPS.lock().0 as u64
+}
+
 pub fn shared_page_lookup(recv: u64, slot: u64, phys0: u64) -> (u64, u64) {
     let va = PAGE_IN_BASE + slot * 4096;
     let maps = SHARED_MAPS.lock();

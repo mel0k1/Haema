@@ -624,6 +624,8 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                         log::dec_raw(slot);
                         log::puts_raw(" phys=0x");
                         log::hex_raw(phys[0]);
+                        log::puts_raw(" maps=");
+                        log::dec_raw(mm::shared_len());
                         log::rawc(b'\n');
                         let msg = crate::ipc::Message {
                             words: [WIRE_PAGE, phys[0], a3, slot, sched::current_mbox()],
@@ -652,6 +654,8 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                 log::hex_raw(a2);
                 log::puts_raw(" va=0x");
                 log::hex_raw(va);
+                log::puts_raw(" maps=");
+                log::dec_raw(mm::shared_len());
                 log::rawc(b'\n');
                 if va == 0 {
                     neg(E_INVAL)
