@@ -58,9 +58,26 @@ pub fn start(info: &Handoff) {
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
 }
 
+#[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
-    unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
+    core::arch::naked_asm!(
+        "cli",
+        "mov dx, 0x3f8",
+        "mov al, 65",
+        "out dx, al",
+        "mov al, 80",
+        "out dx, al",
+        "mov al, 49",
+        "out dx, al",
+        "mov al, 10",
+        "out dx, al",
+        "call {entry}",
+        entry = sym crate::smp::ap_entry_real
+    );
+}
+
+extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
     log::puts_raw("smp: ap enter\n");
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
     crate::cpu::ap_init(idx);
