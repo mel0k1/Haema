@@ -634,7 +634,11 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                         let msg = crate::ipc::Message {
                             words: [WIRE_PAGE, a3, slot, sched::current_mbox(), 0],
                         };
-                        if crate::ipc::send(a1, msg) {
+                        let sent = crate::ipc::send(a1, msg);
+                        log::puts_raw(" postsend walk=0x");
+                        log::hex_raw(mm::translate_at(recv_root, rva));
+                        log::rawc(b'\n');
+                        if sent {
                             0
                         } else {
                             neg(E_BUSY)
