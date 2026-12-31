@@ -37,7 +37,7 @@ limine.stack_request:
 
 .align 8
 limine.smp_request:
-.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x95a67b82, 0x4381f32c
+.quad 0xc7b1dd30df4c8b88, 0x0a82e883a194f07b, 0x95a67b819a1b857e, 0xa0b61b723b6a73e0
 .quad 0, 0
 
 .align 8

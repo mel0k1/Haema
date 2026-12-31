@@ -76,6 +76,7 @@ export type smp_cpu = struct {
 type smp_response = struct {
         revision: u64,
         flags: u64,
+        bsp_lapic_id: u64,
         cpu_count: u64,
         cpus: *[*]*smp_cpu,
 };
