@@ -200,7 +200,7 @@ export fn collect() handoff::info = {
         let cpus_ptr = 0: uintptr;
         if (sm.cpu_count > 0) {
                 const carr = sm.cpus;
-                cpus_ptr = (carr as uintptr);
+                cpus_ptr = (carr: uintptr);
                 for (let i = 0u64; i < sm.cpu_count; i += 1) {
                         const c = carr[i];
                         if (c.flags & 1 == 0) {
