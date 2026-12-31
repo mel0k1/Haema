@@ -77,6 +77,24 @@ pub fn dec_raw(mut v: u64) {
     }
 }
 
+pub fn hex_raw(v: u64) {
+    const D: [u8; 16] = *b"0123456789abcdef";
+    let mut buf = [0u8; 16];
+    let mut i = buf.len();
+    let mut x = v;
+    loop {
+        i -= 1;
+        buf[i] = D[(x & 0xf) as usize];
+        x >>= 4;
+        if x == 0 {
+            break;
+        }
+    }
+    for b in &buf[i..] {
+        rawc(*b);
+    }
+}
+
 pub fn puts_atomic(bytes: &[u8]) {
     let enabled = interrupts::are_enabled();
     interrupts::disable();

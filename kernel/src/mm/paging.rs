@@ -79,13 +79,20 @@ fn map_kernel_image(root: &mut PageTable, kphys: u64, kvirt: u64, frames: &mut F
     let pages = (KERNEL_MAP_BYTES / 4096) as usize;
     let mut covered = [0u8; KERNEL_MAP_BYTES as usize / 4096];
     let mut segs = 0usize;
-    if kread32(kvirt) == 0x464c457f && kread8(kvirt + 4) == 2 && kread16(kvirt + 20) != 0 {
-        let phoff = kread64(kvirt + 32);
-        let phentsize = kread16(kvirt + 54) as u64;
-        let phnum = kread16(kvirt + 56) as u64;
+    let mut base = 0u64;
+    let img_phys = kphys + hhdm;
+    if kread32(img_phys) == 0x464c457f && kread8(img_phys + 4) == 2 && kread16(img_phys + 20) != 0 {
+        base = img_phys;
+    } else if kread32(kvirt) == 0x464c457f && kread8(kvirt + 4) == 2 && kread16(kvirt + 20) != 0 {
+        base = kvirt;
+    }
+    if base != 0 {
+        let phoff = kread64(base + 32);
+        let phentsize = kread16(base + 54) as u64;
+        let phnum = kread16(base + 56) as u64;
         if phentsize == 56 && phnum > 0 && phnum <= 32 {
             for i in 0..phnum {
-                let ph = kvirt + phoff + i * phentsize;
+                let ph = base + phoff + i * phentsize;
                 if kread32(ph) != 1 {
                     continue;
                 }
@@ -112,22 +119,34 @@ fn map_kernel_image(root: &mut PageTable, kphys: u64, kvirt: u64, frames: &mut F
             }
         }
     }
-    for i in 0..pages {
-        if covered[i] == 0 {
+    if segs == 0 {
+        for i in 0..pages {
             let va = kvirt + (i as u64) * 4096;
-            map_page4(
-                root,
-                va,
-                kphys + (i as u64) * 4096,
-                PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::GLOBAL | PageTableFlags::NO_EXECUTE,
-                frames,
-                hhdm,
-            );
+            map_page4(root, va, kphys + (i as u64) * 4096, flags_rw(), frames, hhdm);
         }
+        crate::log::puts_raw("kernel wx fallback hdr 0x");
+        crate::log::hex_raw(kread32(img_phys) as u64);
+        crate::log::puts_raw(" 0x");
+        crate::log::hex_raw(kread32(kvirt) as u64);
+        crate::log::rawc(b'\n');
+    } else {
+        for i in 0..pages {
+            if covered[i] == 0 {
+                let va = kvirt + (i as u64) * 4096;
+                map_page4(
+                    root,
+                    va,
+                    kphys + (i as u64) * 4096,
+                    PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::GLOBAL | PageTableFlags::NO_EXECUTE,
+                    frames,
+                    hhdm,
+                );
+            }
+        }
+        crate::log::puts_raw("kernel wx segs ");
+        crate::log::dec_raw(segs as u64);
+        crate::log::rawc(b'\n');
     }
-    crate::log::puts_raw("kernel wx segs ");
-    crate::log::dec_raw(segs as u64);
-    crate::log::rawc(b'\n');
 }
 
 fn current_stack_va() -> u64 {
