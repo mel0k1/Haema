@@ -82,8 +82,6 @@ extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
     crate::cpu::ap_init(idx);
     log::puts_raw("smp: ap gs\n");
-    crate::cpu::ap_gdt();
-    log::puts_raw("smp: ap gdt\n");
     unsafe {
         core::arch::asm!(
             "lidt [rax]",
@@ -92,6 +90,8 @@ extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
         )
     };
     log::puts_raw("smp: ap idt\n");
+    crate::cpu::ap_gdt();
+    log::puts_raw("smp: ap gdt\n");
     crate::mm::load_root(crate::mm::paging::kernel_root());
     log::puts_raw("smp: ap online\n");
     crate::sched::ap_loop();
