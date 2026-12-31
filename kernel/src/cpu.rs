@@ -143,10 +143,6 @@ pub fn ap_gdt() {
         let gd = [7u64, p as u64];
         core::arch::asm!(
             "lgdt [rax]",
-            "push 0x08",
-            "lea rax, [rip + 9f]",
-            ".byte 0x48, 0xcb",
-            "9:",
             "mov ax, 0x10",
             "mov ds, ax",
             "mov es, ax",
