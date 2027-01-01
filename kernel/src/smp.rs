@@ -14,48 +14,54 @@ pub fn start(info: &Handoff) {
         log::puts_raw("smp: none\n");
         return;
     }
-    let q8 = unsafe { ((resp + 8) as *const u64).read_volatile() };
-    let q16 = unsafe { ((resp + 16) as *const u64).read_volatile() };
-    let q24 = unsafe { ((resp + 24) as *const u64).read_volatile() };
-    let q32 = unsafe { ((resp + 32) as *const u64).read_volatile() };
-    let q40 = unsafe { ((resp + 40) as *const u64).read_volatile() };
-    let mut msg: [u8; 96] = [0; 96];
-    let mut mp = 0usize;
-    for ch in b"smp: resp=" {
-        msg[mp] = *ch;
-        mp += 1;
+    let count = unsafe { ((resp + 16) as *const u64).read_volatile() };
+    let cpus = unsafe { ((resp + 24) as *const u64).read_volatile() };
+    if cpus == 0 || count == 0 {
+        log::puts_raw("smp: none\n");
+        return;
     }
-    for q in [q8, q16, q24, q32, q40] {
-        log::hex_raw(q);
-        for ch in b" " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-    }
-    msg[mp] = b'\n';
-    mp += 1;
-    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-    let cpus = q24;
-    let mut aps = 0u64;
+    let mut armed = 0u64;
     let mut i = 0u64;
-    while i < 32 {
+    while i < count {
         let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
         if c == 0 {
-            break;
+            i += 1;
+            continue;
         }
         let lapic = unsafe { ((c + 4) as *const u32).read_volatile() };
         if lapic != 0 {
-            aps += 1;
+            let frame = crate::mm::alloc_frame().expect("ap frame");
+            let va = frame + crate::mm::hhdm_off();
+            unsafe {
+                (va as *mut u64).write_volatile(0);
+                ((va + 8) as *mut u64).write_volatile(0);
+                let g = (va + 112) as *mut u64;
+                g.add(0).write_volatile(0);
+                g.add(1).write_volatile(0x00209a0000000000);
+                g.add(2).write_volatile(0x0000920000000000);
+                let e = 103u64
+                    | ((va & 0xffff) << 16)
+                    | (((va >> 16) & 0xff) << 32)
+                    | (0x89 << 40)
+                    | (((va >> 24) & 0xff) << 56);
+                g.add(3).write_volatile(e);
+                g.add(4).write_volatile(va >> 32);
+                g.add(5).write_volatile(0x0020f30000000000);
+                g.add(6).write_volatile(0x0020fb0000000000);
+                ((c + 24) as *mut u64).write_volatile(armed);
+                ((c + 16) as *mut u64).write_volatile(haema_ap_entry as *const () as usize as u64);
+            }
+            armed += 1;
         }
         i += 1;
     }
     let mut msg: [u8; 32] = [0; 32];
     let mut mp = 0usize;
-    for ch in b"smp: aps " {
+    for ch in b"smp: armed " {
         msg[mp] = *ch;
         mp += 1;
     }
-    mp += crate::sched::put_dec_buf(aps, &mut msg[mp..]);
+    mp += crate::sched::put_dec_buf(armed, &mut msg[mp..]);
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
