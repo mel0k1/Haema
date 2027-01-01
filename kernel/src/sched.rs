@@ -623,12 +623,15 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         s.tasks[i] = None;
         crate::ipc::destroy(t_mbox);
         crate::mm::free_stack(dead_kstack);
+        log::puts("kc: freed\n");
         match s.pop() {
             Some(nid) => {
                 QUANTUM_LEFT[cpu::cur_idx() as usize].store(QUANTUM, Ordering::Relaxed);
                 let nid_root = s.get(nid).root;
                 mm::load_root(nid_root);
+                log::puts("kc: root\n");
                 mm::free_user_tree(dead_root);
+                log::puts("kc: tree\n");
                 switch_to(&mut s, nid)
             }
             None => {
