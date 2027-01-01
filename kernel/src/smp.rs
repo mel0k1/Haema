@@ -3,12 +3,19 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use crate::handoff::Handoff;
 use crate::log;
 
-static IDT: AtomicU64 = AtomicU64::new(0);
+static mut IDTR: [u64; 2] = [0, 0];
+static mut GDTR: [u64; 2] = [0, 0];
 static GDT: AtomicU64 = AtomicU64::new(0);
 
 pub fn start(info: &Handoff) {
-    IDT.store(info.idt_ptr(), Ordering::Relaxed);
-    GDT.store(info.gdt_ptr(), Ordering::Relaxed);
+    unsafe {
+        let idtr = core::ptr::addr_of_mut!(IDTR);
+        (*idtr)[0] = 1039;
+        (*idtr)[1] = info.idt_ptr();
+        let gdtr = core::ptr::addr_of_mut!(GDTR);
+        (*gdtr)[0] = 55;
+        (*gdtr)[1] = info.gdt_ptr();
+    }
     let resp = info.smp_cpus_ptr();
     if resp == 0 {
         log::puts_raw("smp: none\n");
@@ -72,8 +79,10 @@ pub fn start(info: &Handoff) {
 pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
     core::arch::naked_asm!(
         "cli",
-        "mov rax, {idt}",
+        "mov rax, offset {idtr}",
         "lidt [rax]",
+        "mov rax, offset {gdtr}",
+        "lgdt [rax]",
         "mov dx, 0x3f8",
         "mov al, 65",
         "out dx, al",
@@ -86,7 +95,8 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "mov al, 66",
         "out dx, al",
         "call {entry}",
-        idt = sym IDT,
+        idtr = sym IDTR,
+        gdtr = sym GDTR,
         entry = sym crate::smp::ap_entry_real
     );
 }
