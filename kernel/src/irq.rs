@@ -145,10 +145,6 @@ fn forward_tick() {
     }
 }
 
-pub fn local_ticks() -> u64 {
-    LT[1].load(Ordering::Acquire)
-}
-
 fn lapic_eoi() {
     let lapic = LAPIC.load(Ordering::Relaxed);
     if !lapic.is_null() {
@@ -176,17 +172,6 @@ const KEYBOARD: u64 = 33;
 pub const TIMER_LOCAL: u64 = 48;
 static FIRST_FWD: AtomicU64 = AtomicU64::new(0);
 static UNKNOWN_SEEN: AtomicU64 = AtomicU64::new(0);
-static LT_DUMPED: AtomicU64 = AtomicU64::new(0);
-static LT_RECV: AtomicU64 = AtomicU64::new(0);
-
-fn lapic_id_now() -> u64 {
-    let lapic = LAPIC.load(Ordering::Relaxed);
-    if lapic.is_null() {
-        return 0;
-    }
-    unsafe { ((lapic.add(8).read_volatile() >> 24) & 0xff) as u64 }
-}
-static LT: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 const IPI_FLUSH: u64 = 49;
 const YIELD: u64 = 64;
 static IPI_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -200,50 +185,10 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
             crate::net::poll();
             lapic_eoi();
             forward_tick();
-            let t = TICKS.load(Ordering::Relaxed);
-            if t % 500 == 0 && LT_DUMPED.load(Ordering::Relaxed) != t {
-                LT_DUMPED.store(t, Ordering::Relaxed);
-                let mut msg: [u8; 32] = [0; 32];
-                let mut mp = 0usize;
-                for ch in b"apic: lt " {
-                    msg[mp] = *ch;
-                    mp += 1;
-                }
-                mp += log::dec_buf(LT[0].load(Ordering::Relaxed), &mut msg[mp..]);
-                for ch in b"/" {
-                    msg[mp] = *ch;
-                    mp += 1;
-                }
-                mp += log::dec_buf(LT[1].load(Ordering::Relaxed), &mut msg[mp..]);
-                msg[mp] = b'\n';
-                mp += 1;
-                log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-            }
             sched::tick(frame)
         }
         TIMER_LOCAL => {
             lapic_eoi();
-            let ci = crate::cpu::cur_idx() as usize;
-            LT[ci].fetch_add(1, Ordering::Relaxed);
-            let bit = 1u64 << ci;
-            if LT_RECV.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
-                let id = lapic_id_now();
-                let mut msg: [u8; 48] = [0; 48];
-                let mut mp = 0usize;
-                for ch in b"apic: recv cpu " {
-                    msg[mp] = *ch;
-                    mp += 1;
-                }
-                mp += log::dec_buf(ci as u64, &mut msg[mp..]);
-                for ch in b" id " {
-                    msg[mp] = *ch;
-                    mp += 1;
-                }
-                mp += log::dec_buf(id, &mut msg[mp..]);
-                msg[mp] = b'\n';
-                mp += 1;
-                log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-            }
             sched::tick(frame)
         }
         IPI_FLUSH => {
@@ -268,18 +213,6 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
         }
         YIELD => sched::yield_handler(frame),
         _ => {
-            if UNKNOWN_SEEN.fetch_or(1, Ordering::AcqRel) == 0 {
-                let mut msg: [u8; 32] = [0; 32];
-                let mut mp = 0usize;
-                for ch in b"irq: vec " {
-                    msg[mp] = *ch;
-                    mp += 1;
-                }
-                mp += log::dec_buf(vector as u64, &mut msg[mp..]);
-                msg[mp] = b'\n';
-                mp += 1;
-                log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-            }
             lapic_eoi();
             0
         }

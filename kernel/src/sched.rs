@@ -16,8 +16,6 @@ static BLOCK_REQ: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS
 static BLOCK_SNAP: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static WAKE_SEQ: AtomicU64 = AtomicU64::new(0);
 static CPU_RAN: AtomicU64 = AtomicU64::new(0);
-static CPU_TICKED: AtomicU64 = AtomicU64::new(0);
-static CPU_EMPTY: AtomicU64 = AtomicU64::new(0);
 static mut IDLE_FRAMES: [[u64; FRAME_SLOTS]; MAX_CPUS] = [[0; FRAME_SLOTS]; MAX_CPUS];
 static mut IDLE_IRQ: [[u64; 512]; MAX_CPUS] = [[0; 512]; MAX_CPUS];
 
@@ -562,24 +560,7 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
                 note_run();
                 return switch_to(s, id);
             }
-            None => {
-                let bit = 1u64 << idx;
-                if CPU_EMPTY.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
-                    let mut msg: [u8; 32] = [0; 32];
-                    let mut mp = 0usize;
-                    for ch in b"sched: cpu " {
-                        msg[mp] = *ch;
-                        mp += 1;
-                    }
-                    mp += put_dec_buf(idx as u64, &mut msg[mp..]);
-                    for ch in b" empty\n" {
-                        msg[mp] = *ch;
-                        mp += 1;
-                    }
-                    log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-                }
-                return 0;
-            }
+            None => return 0,
         }
     }
     if mbox != 0 {
@@ -825,19 +806,6 @@ pub fn try_respawn() {
 
 pub fn tick(frame: *mut u64) -> u64 {
     let idx = cpu::cur_idx() as usize;
-    let bit = 1u64 << idx;
-    if CPU_TICKED.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
-        let mut msg: [u8; 32] = [0; 32];
-        let mut mp = 0usize;
-        for ch in b"sched: tick cpu " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += put_dec_buf(idx as u64, &mut msg[mp..]);
-        msg[mp] = b'\n';
-        mp += 1;
-        log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-    }
     let prev = QUANTUM_LEFT[idx].fetch_sub(1, Ordering::Relaxed);
     if prev > 1 {
         return 0;

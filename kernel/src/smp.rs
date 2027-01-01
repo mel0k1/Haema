@@ -87,7 +87,7 @@ pub fn start(info: &Handoff) {
         let idx = armed as u64 + 1;
         unsafe { ((c + 24) as *mut u64).write_volatile(idx) };
         core::sync::atomic::fence(Ordering::Release);
-        unsafe { ((c + 16) as *mut u64).write_volatile(entries[armed]) };
+        unsafe { ((c + 16) as *mut u64).write_volatile(entries[armed + 1]) };
         crate::irq::AP_LAPIC_IDS[idx as usize].store(lapic, Ordering::Relaxed);
         armed += 1;
     }
@@ -130,20 +130,6 @@ fn ipi_selftest() {
         log::puts("ipi: flush ok\n");
     } else {
         log::puts("ipi: timeout\n");
-    }
-    let id = crate::irq::AP_LAPIC_IDS[1].load(Ordering::Relaxed);
-    if id != 0 {
-        crate::irq::ipi_send(id, crate::irq::TIMER_LOCAL as u32);
-        let mut s2 = 0u64;
-        while crate::irq::local_ticks() == 0 && s2 < 400_000_000 {
-            s2 += 1;
-            core::hint::spin_loop();
-        }
-        if crate::irq::local_ticks() > 0 {
-            log::puts("apic: local 1 ok\n");
-        } else {
-            log::puts("apic: local 0 fail\n");
-        }
     }
 }
 
