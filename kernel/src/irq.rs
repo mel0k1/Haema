@@ -128,7 +128,16 @@ fn forward_tick() {
         let id = AP_LAPIC_IDS[i].load(Ordering::Relaxed);
         if id != 0 {
             if FIRST_FWD.fetch_or(1, Ordering::AcqRel) == 0 {
-                log::puts("apic: fwd 1\n");
+                let mut msg: [u8; 32] = [0; 32];
+                let mut mp = 0usize;
+                for ch in b"apic: fwd id " {
+                    msg[mp] = *ch;
+                    mp += 1;
+                }
+                mp += log::dec_buf(id as u64, &mut msg[mp..]);
+                msg[mp] = b'\n';
+                mp += 1;
+                log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
             }
             ipi_send(id, TIMER_LOCAL as u32);
         }
@@ -137,7 +146,7 @@ fn forward_tick() {
 }
 
 pub fn local_ticks() -> u64 {
-    LOCAL_TICKS.load(Ordering::Acquire)
+    LT[1].load(Ordering::Acquire)
 }
 
 fn lapic_eoi() {
@@ -168,7 +177,7 @@ pub const TIMER_LOCAL: u64 = 48;
 static FIRST_FWD: AtomicU64 = AtomicU64::new(0);
 static UNKNOWN_SEEN: AtomicU64 = AtomicU64::new(0);
 static LT_DUMPED: AtomicU64 = AtomicU64::new(0);
-static LOCAL_TICKS: AtomicU64 = AtomicU64::new(0);
+static LT: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 const IPI_FLUSH: u64 = 49;
 const YIELD: u64 = 64;
 static IPI_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -191,7 +200,12 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
                     msg[mp] = *ch;
                     mp += 1;
                 }
-                mp += log::dec_buf(LOCAL_TICKS.load(Ordering::Relaxed), &mut msg[mp..]);
+                mp += log::dec_buf(LT[0].load(Ordering::Relaxed), &mut msg[mp..]);
+                for ch in b"/" {
+                    msg[mp] = *ch;
+                    mp += 1;
+                }
+                mp += log::dec_buf(LT[1].load(Ordering::Relaxed), &mut msg[mp..]);
                 msg[mp] = b'\n';
                 mp += 1;
                 log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
@@ -200,7 +214,7 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
         }
         TIMER_LOCAL => {
             lapic_eoi();
-            LOCAL_TICKS.fetch_add(1, Ordering::Relaxed);
+            LT[crate::cpu::cur_idx() as usize].fetch_add(1, Ordering::Relaxed);
             sched::tick(frame)
         }
         IPI_FLUSH => {
