@@ -76,6 +76,9 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "cli",
         "mov rsp, offset {stack}",
         "add rsp, 32768",
+        "and rsp, -16",
+        "mov rax, {idt}",
+        "lidt [rax]",
         "mov dx, 0x3f8",
         "mov al, 65",
         "out dx, al",
@@ -87,6 +90,7 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "out dx, al",
         "call {entry}",
         stack = sym crate::smp::AP_STACK,
+        idt = sym IDT,
         entry = sym crate::smp::ap_entry_real
     );
 }
@@ -96,14 +100,6 @@ extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
     crate::cpu::ap_init(idx, unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
     log::puts_raw("smp: ap gs\n");
-    unsafe {
-        core::arch::asm!(
-            "lidt [rax]",
-            in("rax") IDT.load(Ordering::Relaxed),
-            options(nomem, nostack)
-        )
-    };
-    log::puts_raw("smp: ap idt\n");
     crate::mm::load_root(crate::mm::paging::kernel_root());
     crate::cpu::set_idx(idx);
     crate::cpu::set_cur(0);
