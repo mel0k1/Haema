@@ -163,7 +163,10 @@ jobs:
           batches = 0
           records = 0
           for l in lines:
-              d = json.loads(l)
+              try:
+                  d = json.loads(l)
+              except Exception as e:
+                  print('BADLINE', repr(l[:96])); raise
               if d.get('kind') == 'record':
                   assert isinstance(d['tx'], int) and d['key'], d
                   records += 1
@@ -193,7 +196,10 @@ jobs:
           batches = 0
           records = 0
           for l in lines:
-              d = json.loads(l)
+              try:
+                  d = json.loads(l)
+              except Exception as e:
+                  print('BADLINE', repr(l[:96])); raise
               if d.get('kind') == 'record':
                   records += 1
               else:
