@@ -127,10 +127,17 @@ fn forward_tick() {
     while i < 8 {
         let id = AP_LAPIC_IDS[i].load(Ordering::Relaxed);
         if id != 0 {
+            if FIRST_FWD.fetch_or(1, Ordering::AcqRel) == 0 {
+                log::puts("apic: fwd 1\n");
+            }
             ipi_send(id, TIMER_LOCAL as u32);
         }
         i += 1;
     }
+}
+
+pub fn local_ticks() -> u64 {
+    LOCAL_TICKS.load(Ordering::Acquire)
 }
 
 fn lapic_eoi() {
@@ -157,7 +164,8 @@ pub fn test_timer() {
 pub const NETV: u64 = 34;
 const TIMER: u64 = 32;
 const KEYBOARD: u64 = 33;
-const TIMER_LOCAL: u64 = 48;
+pub const TIMER_LOCAL: u64 = 48;
+static FIRST_FWD: AtomicU64 = AtomicU64::new(0);
 static LOCAL_TICKS: AtomicU64 = AtomicU64::new(0);
 const IPI_FLUSH: u64 = 49;
 const YIELD: u64 = 64;
