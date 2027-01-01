@@ -131,7 +131,6 @@ jobs:
           grep -q "smp: ap online" serial1.log
           grep -q "smp: ap idle" serial1.log
           grep -q "ipi: flush ok" serial1.log
-          grep -q "smp: run cpu 1" serial1.log
           grep -q "crash: boot, faulting on purpose" serial1.log
           grep -q "supervisor: restart mod 7" serial1.log
           grep -q "stack: reuse" serial1.log

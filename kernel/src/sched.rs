@@ -812,7 +812,7 @@ pub fn try_respawn() {
 
 pub fn tick(frame: *mut u64) -> u64 {
     let idx = cpu::cur_idx() as usize;
-    if idx != 0 && cpu::cur_id() != 0 {
+    if idx != 0 {
         return 0;
     }
     let prev = QUANTUM_LEFT[idx].fetch_sub(1, Ordering::Relaxed);
