@@ -78,6 +78,7 @@ struct Dev {
 }
 
 static DEV: Mutex<Option<Dev>> = Mutex::new(None);
+static BLK_LOCK: Mutex<()> = Mutex::new(());
 
 fn cfg_word(base: u32, off: u32) -> u32 {
     use x86_64::instructions::port::Port;
@@ -464,6 +465,7 @@ pub fn read_sectors(buf: &mut [u8], lba: u64, n: u64) -> i64 {
         return -2;
     }
     let mut done = 0u64;
+    let g = BLK_LOCK.lock();
     while done < n {
         let c = (n - done).min(chunk());
         heal();
@@ -478,6 +480,7 @@ pub fn read_sectors(buf: &mut [u8], lba: u64, n: u64) -> i64 {
         };
         done += c;
     }
+    drop(g);
     (n * 512) as i64
 }
 
@@ -486,6 +489,7 @@ pub fn write_sectors(buf: &[u8], lba: u64, n: u64) -> i64 {
         return -1;
     }
     let mut done = 0u64;
+    let g = BLK_LOCK.lock();
     while done < n {
         let c = (n - done).min(chunk());
         heal();
@@ -505,5 +509,6 @@ pub fn write_sectors(buf: &[u8], lba: u64, n: u64) -> i64 {
         }
         done += c;
     }
+    drop(g);
     (n * 512) as i64
 }
