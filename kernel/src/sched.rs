@@ -10,11 +10,75 @@ use crate::mm;
 
 pub const QUANTUM: u64 = 10;
 
-static QUANTUM_LEFT: AtomicU64 = AtomicU64::new(QUANTUM);
 const MAX_CPUS: usize = 8;
+static QUANTUM_LEFT: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(QUANTUM) }; MAX_CPUS];
 static BLOCK_REQ: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static BLOCK_SNAP: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 static WAKE_SEQ: AtomicU64 = AtomicU64::new(0);
+static CPU_RAN: AtomicU64 = AtomicU64::new(0);
+static mut IDLE_FRAMES: [[u64; FRAME_SLOTS]; MAX_CPUS] = [[0; FRAME_SLOTS]; MAX_CPUS];
+static mut IDLE_IRQ: [[u64; 512]; MAX_CPUS] = [[0; 512]; MAX_CPUS];
+
+#[unsafe(naked)]
+pub extern "C" fn haema_ap_halt() -> ! {
+    core::arch::naked_asm!("haema_ap_halt_loop:", "hlt", "jmp haema_ap_halt_loop");
+}
+
+pub fn build_idle(idx: usize) {
+    if idx >= MAX_CPUS {
+        return;
+    }
+    unsafe {
+        let f = core::ptr::addr_of_mut!(IDLE_FRAMES[idx]) as *mut u64;
+        let top = core::ptr::addr_of_mut!(IDLE_IRQ[idx]) as *mut u64 as usize as u64
+            + 512u64 * 8;
+        core::ptr::write_volatile(f.add(17), haema_ap_halt as extern "C" fn() -> ! as usize as u64);
+        core::ptr::write_volatile(f.add(18), 0x08);
+        core::ptr::write_volatile(f.add(19), 0x202);
+        core::ptr::write_volatile(f.add(20), top);
+        core::ptr::write_volatile(f.add(21), 0x10);
+    }
+}
+
+pub fn ap_idle_ctx(idx: usize) -> u64 {
+    unsafe { core::ptr::addr_of_mut!(IDLE_FRAMES[idx]) as usize as u64 }
+}
+
+pub fn arm_ap_idle(idx: usize) -> u64 {
+    build_idle(idx);
+    cpu::set_irq_stack(idle_stack_top(idx));
+    ap_idle_ctx(idx)
+}
+
+fn idle_stack_top(idx: usize) -> u64 {
+    unsafe {
+        core::ptr::addr_of_mut!(IDLE_IRQ[idx]) as *mut u64 as usize as u64 + 512u64 * 8
+    }
+}
+
+fn go_idle(idx: usize) -> u64 {
+    cpu::set_cur(0);
+    mm::load_root(crate::mm::paging::kernel_root());
+    cpu::set_irq_stack(idle_stack_top(idx));
+    ap_idle_ctx(idx)
+}
+
+fn note_run() {
+    let idx = cpu::cur_idx();
+    let bit = 1u64 << idx;
+    if CPU_RAN.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+        let mut msg: [u8; 24] = [0; 24];
+        let mut mp = 0usize;
+        for ch in b"smp: run cpu " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += put_dec_buf(idx, &mut msg[mp..]);
+        msg[mp] = b'\n';
+        mp += 1;
+        log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+    }
+}
 
 const STACK_PAGES: u64 = 16;
 const FRAME_SLOTS: usize = 22;
@@ -178,7 +242,7 @@ unsafe fn build_frame(base: u64, entry: u64, ss: u64, rsp: u64, cs: u64, rflags:
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn enter_first(ctx: u64) -> ! {
+pub unsafe extern "C" fn enter_first(ctx: u64) -> ! {
     core::arch::naked_asm!(
         "mov rsp, rdi",
         "add rsp, 8",
@@ -210,6 +274,7 @@ unsafe extern "C" fn enter_first(ctx: u64) -> ! {
 }
 
 pub fn dispatch() -> ! {
+    build_idle(0);
     let next = {
         let mut s = SCHED.lock();
         let Some(id) = s.pop() else {
@@ -488,11 +553,18 @@ pub fn set_sysnum(num: u64) {
 
 fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
     let cur = cpu::cur_id();
+    let idx = cpu::cur_idx() as usize;
     if cur == 0 {
-        return 0;
+        match s.pop() {
+            Some(id) => {
+                note_run();
+                return switch_to(s, id);
+            }
+            None => return 0,
+        }
     }
     if mbox != 0 {
-            let t = s.get(cur);
+        let t = s.get(cur);
         t.state = BLOCKED;
         t.ctx = frame as usize as u64;
         let i = (cur - 1) as usize;
@@ -501,24 +573,26 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
         let t = s.get(cur);
         t.state = READY;
         t.ctx = frame as usize as u64;
-        s.push(cur);
     }
     let Some(nid) = s.pop() else {
+        QUANTUM_LEFT[idx].store(QUANTUM, Ordering::Relaxed);
         if mbox != 0 {
-            log::puts("sched: all tasks blocked\n");
-            halt();
+            return go_idle(idx);
         }
-        QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+        let t = s.get(cur);
+        t.state = RUNNING;
         return 0;
     };
     if nid == cur {
-        if mbox == 0 {
-            s.push(cur);
-        }
-        QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+        QUANTUM_LEFT[idx].store(QUANTUM, Ordering::Relaxed);
+        let t = s.get(cur);
+        t.state = RUNNING;
         return 0;
     }
-    QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+    if mbox == 0 {
+        s.push(cur);
+    }
+    QUANTUM_LEFT[idx].store(QUANTUM, Ordering::Relaxed);
     switch_to(s, nid)
 }
 
@@ -551,7 +625,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         crate::mm::free_stack(dead_kstack);
         match s.pop() {
             Some(nid) => {
-                QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+                QUANTUM_LEFT[cpu::cur_idx() as usize].store(QUANTUM, Ordering::Relaxed);
                 let nid_root = s.get(nid).root;
                 mm::load_root(nid_root);
                 mm::free_user_tree(dead_root);
@@ -559,8 +633,12 @@ pub fn kill_current(frame: *mut u64) -> u64 {
             }
             None => {
                 drop(s);
-                log::puts("init: userland complete, halting\n");
-                halt();
+                log::puts("sched: tasks done\n");
+                if dead_root != 0 {
+                    crate::mm::window_teardown(dead_root);
+                    mm::free_user_tree(dead_root);
+                }
+                return go_idle(cpu::cur_idx() as usize);
             }
         }
     };
@@ -678,7 +756,7 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
         let mut s = SCHED.lock();
         match s.pop() {
             Some(nid) => {
-                QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+                QUANTUM_LEFT[cpu::cur_idx() as usize].store(QUANTUM, Ordering::Relaxed);
                 let nid_root = s.get(nid).root;
                 mm::load_root(nid_root);
                 if dead_root != 0 {
@@ -689,8 +767,9 @@ pub fn fault_kill(frame: *mut u64, vector: u64) -> ! {
             }
             None => {
                 drop(s);
-                log::puts("supervisor: no tasks, halting\n");
-                halt();
+                log::puts("supervisor: no tasks\n");
+                let ctx = go_idle(cpu::cur_idx() as usize);
+                unsafe { enter_first(ctx & !1) };
             }
         }
     };
@@ -726,14 +805,15 @@ pub fn try_respawn() {
 }
 
 pub fn tick(frame: *mut u64) -> u64 {
-    let prev = QUANTUM_LEFT.fetch_sub(1, Ordering::Relaxed);
+    let idx = cpu::cur_idx() as usize;
+    let prev = QUANTUM_LEFT[idx].fetch_sub(1, Ordering::Relaxed);
     if prev > 1 {
         return 0;
     }
     let mut s = match SCHED.try_lock() {
         Some(g) => g,
         None => {
-            QUANTUM_LEFT.store(QUANTUM, Ordering::Relaxed);
+            QUANTUM_LEFT[idx].store(QUANTUM, Ordering::Relaxed);
             return 0;
         }
     };
@@ -741,49 +821,4 @@ pub fn tick(frame: *mut u64) -> u64 {
 }
 
 
-pub fn ap_idle() -> ! {
-    loop {
-        unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
-    }
-}
 
-pub fn ap_loop() -> ! {
-    loop {
-        let next = {
-            let mut s = SCHED.lock();
-            match s.pop() {
-                Some(id) => {
-                    let (ctx, kstack, root) = {
-                        let t = s.get(id);
-                        t.state = RUNNING;
-                        (t.ctx, t.kstack, t.root)
-                    };
-                    cpu::set_cur(id);
-                    mm::load_root(root);
-                    cpu::enter_task(kstack);
-                    let mut msg: [u8; 24] = [0; 24];
-                    let mut mp = 0usize;
-                    for ch in b"smp: run " {
-                        msg[mp] = *ch;
-                        mp += 1;
-                    }
-                    mp += crate::sched::put_dec_buf(id, &mut msg[mp..]);
-                    msg[mp] = b'\n';
-                    mp += 1;
-                    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-                    let f = ctx & !1;
-                    let flp = (f + 19 * 8) as *mut u64;
-                    unsafe {
-                        flp.write_volatile(flp.read_volatile() & !0x200);
-                    }
-                    f
-                }
-                None => 0,
-            }
-        };
-        if next != 0 {
-            unsafe { enter_first(next) };
-        }
-        core::hint::spin_loop();
-    }
-}

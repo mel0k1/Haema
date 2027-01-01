@@ -38,6 +38,7 @@ pub struct CpuArea {
     pub cur: AtomicU64,
     pub idx: u64,
     pub rsp0: AtomicU64,
+    pub root: AtomicU64,
 }
 
 impl CpuArea {
@@ -48,6 +49,7 @@ impl CpuArea {
             cur: AtomicU64::new(0),
             idx: 0,
             rsp0: AtomicU64::new(0),
+            root: AtomicU64::new(0),
         }
     }
 }
@@ -110,6 +112,7 @@ pub fn init() {
     wrmsr(MSR_SFMASK, SFMASK);
     let efer = rdmsr(MSR_EFER) | MSR_EFER_SCE;
     wrmsr(MSR_EFER, efer);
+    set_root(crate::mm::paging::kernel_root());
     log::puts("cpu: syscall/sysret armed\n");
 }
 
@@ -117,6 +120,11 @@ pub fn ap_init(idx: u64) {
     let base = &CPUS[idx as usize] as *const CpuArea as u64;
     wrmsr(MSR_GS_BASE, base);
     wrmsr(MSR_KERNEL_GS, 0);
+    wrmsr(MSR_STAR, (USER_STAR_BASE << 48) | (KERNEL_CS << 32));
+    wrmsr(MSR_LSTAR, haema_syscall_entry as *const () as usize as u64);
+    wrmsr(MSR_SFMASK, SFMASK);
+    let efer = rdmsr(MSR_EFER) | MSR_EFER_SCE;
+    wrmsr(MSR_EFER, efer);
 }
 
 pub fn ap_tables(gdt_va: u64) {
@@ -163,7 +171,21 @@ pub fn set_idx(idx: u64) {
     }
 }
 
-pub fn enter_task(kstack: u64) {
+pub fn cur_root() -> u64 {
+    let v: u64;
+    unsafe {
+        core::arch::asm!("mov {}, qword ptr gs:40", out(reg) v, options(nomem, nostack));
+    }
+    v
+}
+
+pub fn set_root(v: u64) {
+    unsafe {
+        core::arch::asm!("mov qword ptr gs:40, {}", in(reg) v, options(nomem, nostack));
+    }
+}
+
+pub fn set_irq_stack(kstack: u64) {
     unsafe {
         core::arch::asm!("mov qword ptr gs:8, {}", in(reg) kstack, options(nomem, nostack));
     }
@@ -176,6 +198,10 @@ pub fn enter_task(kstack: u64) {
         }
         unsafe { (rp as *mut u64).write_volatile(kstack) };
     }
+}
+
+pub fn enter_task(kstack: u64) {
+    set_irq_stack(kstack);
 }
 
 

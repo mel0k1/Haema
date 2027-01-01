@@ -4,8 +4,10 @@ unsafe extern "C" {
 }
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use x86_64::instructions::interrupts;
+
+static UART_LOCK: AtomicBool = AtomicBool::new(false);
 
 const RING_CAP: usize = 16384;
 
@@ -98,9 +100,13 @@ pub fn hex_raw(v: u64) {
 pub fn puts_atomic(bytes: &[u8]) {
     let enabled = interrupts::are_enabled();
     interrupts::disable();
+    while UART_LOCK.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
     for b in bytes {
         putc(*b);
     }
+    UART_LOCK.store(false, Ordering::Release);
     if enabled {
         interrupts::enable();
     }
@@ -109,9 +115,13 @@ pub fn puts_atomic(bytes: &[u8]) {
 pub fn puts(s: &str) {
     let enabled = interrupts::are_enabled();
     interrupts::disable();
+    while UART_LOCK.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
     for b in s.as_bytes() {
         putc(*b);
     }
+    UART_LOCK.store(false, Ordering::Release);
     if enabled {
         interrupts::enable();
     }

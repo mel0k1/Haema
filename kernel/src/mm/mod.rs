@@ -26,7 +26,6 @@ static NEXT_STACK: AtomicU64 = AtomicU64::new(STACK_BASE);
 static STACK_FREE: spin::Mutex<Vec<u64>> = spin::Mutex::new(Vec::new());
 static HHDM: AtomicU64 = AtomicU64::new(0);
 static VM: spin::Mutex<Option<paging::Vm>> = spin::Mutex::new(None);
-static CUR_ROOT: AtomicU64 = AtomicU64::new(0);
 static ROOT_PCIDS: spin::Mutex<Vec<(u64, u64)>> = spin::Mutex::new(Vec::new());
 static PCID_NEXT: AtomicU64 = AtomicU64::new(2);
 const SHARED_CAP: usize = 32;
@@ -295,7 +294,7 @@ pub fn translate_at(root: u64, va: u64) -> u64 {
 }
 
 pub fn load_root(root: u64) {
-    let prev = CUR_ROOT.swap(root, Ordering::Relaxed);
+    let prev = crate::cpu::cur_root();
     if prev != root {
         if paging::pcid_on() {
             paging::cr3_write_tagged(root, pcid_of(root));
@@ -303,10 +302,11 @@ pub fn load_root(root: u64) {
             paging::switch_cr3(root);
         }
     }
+    crate::cpu::set_root(root);
 }
 
 pub fn current_root() -> u64 {
-    CUR_ROOT.load(Ordering::Relaxed)
+    crate::cpu::cur_root()
 }
 
 pub fn map_phys_at_user(root: u64, va: u64, phys: u64) {

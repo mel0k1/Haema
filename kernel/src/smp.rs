@@ -88,6 +88,9 @@ pub fn start(info: &Handoff) {
         unsafe { ((c + 24) as *mut u64).write_volatile(idx) };
         core::sync::atomic::fence(Ordering::Release);
         unsafe { ((c + 16) as *mut u64).write_volatile(entries[armed]) };
+        unsafe {
+            core::ptr::addr_of_mut!(AP_LAPIC_IDS[idx as usize]).write(lapic);
+        }
         armed += 1;
     }
     if armed > 0 {
@@ -97,10 +100,41 @@ pub fn start(info: &Handoff) {
             core::hint::spin_loop();
         }
         if AP_ONLINE.load(Ordering::Relaxed) == armed as u64 {
-            log::puts_raw("smp: ap online\n");
-            log::puts_raw("smp: ap idle\n");
+            log::puts("smp: ap online\n");
+            log::puts("smp: ap idle\n");
+            ipi_selftest();
         } else {
-            log::puts_raw("smp: ap timeout\n");
+            log::puts("smp: ap timeout\n");
+        }
+    }
+}
+
+static mut AP_LAPIC_IDS: [u32; 8] = [0; 8];
+
+fn ipi_selftest() {
+    unsafe {
+        let ids = core::ptr::addr_of_mut!(AP_LAPIC_IDS);
+        let mut k = 0u64;
+        let mut i = 1usize;
+        while i < 8 {
+            if (*ids)[i] != 0 {
+                crate::irq::ipi_flush((*ids)[i]);
+                k += 1;
+            }
+            i += 1;
+        }
+        if k == 0 {
+            return;
+        }
+        let mut spins = 0u64;
+        while crate::irq::ipi_count() < k && spins < 400_000_000 {
+            spins += 1;
+            core::hint::spin_loop();
+        }
+        if crate::irq::ipi_count() >= k {
+            log::puts("ipi: flush ok\n");
+        } else {
+            log::puts("ipi: timeout\n");
         }
     }
 }
@@ -162,8 +196,11 @@ extern "C" fn ap_entry_real(idx: u64) -> ! {
     crate::cpu::set_idx(idx);
     crate::cpu::set_cur(0);
     ap_tables_setup(idx);
+    crate::cpu::set_root(crate::mm::paging::kernel_root());
     AP_ONLINE.fetch_add(1, Ordering::Release);
-    crate::sched::ap_idle();
+    crate::irq::apic_ap_init();
+    let ctx = crate::sched::arm_ap_idle(idx as usize);
+    unsafe { crate::sched::enter_first(ctx) }
 }
 
 fn ap_tables_setup(idx: u64) {

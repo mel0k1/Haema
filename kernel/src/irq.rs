@@ -85,6 +85,48 @@ pub fn apic_init() {
     route(1, KEYBOARD as u32);
 }
 
+pub fn apic_ap_init() {
+    let lapic = LAPIC.load(Ordering::Relaxed);
+    if lapic.is_null() {
+        return;
+    }
+    unsafe {
+        lapic.add(0x3c).write_volatile(0x100 | 0x3f);
+        lapic.add(0xf8).write_volatile(0x3);
+        lapic.add(0xc8).write_volatile(TIMER_LOCAL as u32 | 0x20000);
+        lapic.add(0xe0).write_volatile(0xFFFFFFF);
+    }
+    let t0 = TICKS.load(Ordering::Relaxed);
+    let c0 = unsafe { 0xFFFFFFFu32.wrapping_sub(lapic.add(0xe0).read_volatile()) } as u64;
+    let mut spins = 0u64;
+    while TICKS.load(Ordering::Relaxed) < t0 + 2 && spins < 400_000_000 {
+        spins += 1;
+        core::hint::spin_loop();
+    }
+    let c1 = unsafe { 0xFFFFFFFu32.wrapping_sub(lapic.add(0xe0).read_volatile()) } as u64;
+    let mut per = (c1 - c0) / 2;
+    if TICKS.load(Ordering::Relaxed) < t0 + 2 || per < 1000 || per > 0xFFFFFFF {
+        per = 1_000_000;
+    }
+    unsafe { lapic.add(0xe0).write_volatile(per as u32) };
+    log::puts("apic: timer armed\n");
+}
+
+pub fn ipi_flush(apic_id: u32) {
+    let lapic = LAPIC.load(Ordering::Relaxed);
+    if lapic.is_null() {
+        return;
+    }
+    unsafe {
+        lapic.add(0xc4).write_volatile(apic_id << 24);
+        lapic.add(0xc0).write_volatile(IPI_FLUSH as u32 | 0x4000);
+    }
+}
+
+pub fn ipi_count() -> u64 {
+    IPI_COUNT.load(Ordering::Acquire)
+}
+
 fn lapic_eoi() {
     let lapic = LAPIC.load(Ordering::Relaxed);
     if !lapic.is_null() {
@@ -109,7 +151,10 @@ pub fn test_timer() {
 pub const NETV: u64 = 34;
 const TIMER: u64 = 32;
 const KEYBOARD: u64 = 33;
+const TIMER_LOCAL: u64 = 48;
+const IPI_FLUSH: u64 = 49;
 const YIELD: u64 = 64;
+static IPI_COUNT: AtomicU64 = AtomicU64::new(0);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
@@ -120,6 +165,19 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
             crate::net::poll();
             lapic_eoi();
             sched::tick(frame)
+        }
+        TIMER_LOCAL => {
+            lapic_eoi();
+            sched::tick(frame)
+        }
+        IPI_FLUSH => {
+            let root = crate::cpu::cur_root();
+            if root != 0 {
+                crate::mm::paging::cr3_write_raw(root);
+            }
+            lapic_eoi();
+            IPI_COUNT.fetch_add(1, Ordering::AcqRel);
+            0
         }
         KEYBOARD => {
             lapic_eoi();
