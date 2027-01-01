@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use x86_64::instructions::interrupts;
 
 static UART_LOCK: AtomicBool = AtomicBool::new(false);
+static KLOG_LOCK: AtomicBool = AtomicBool::new(false);
 
 const RING_CAP: usize = 16384;
 
@@ -46,10 +47,14 @@ pub fn ring_read(dst: *mut u8, max: usize) -> usize {
 }
 
 pub fn putc(b: u8) {
+    while KLOG_LOCK.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
     unsafe { serial_write(b) }
     let head = RING.head.load(Ordering::Relaxed);
     unsafe { (*RING.buf.get())[head % RING_CAP] = b };
     RING.head.store(head.wrapping_add(1), Ordering::Relaxed);
+    KLOG_LOCK.store(false, Ordering::Release);
 }
 
 pub fn rawc(b: u8) {
