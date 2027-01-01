@@ -83,6 +83,7 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "lidt [rax]",
         "mov rax, offset {gdtr}",
         "lgdt [rax]",
+        "cli",
         "mov dx, 0x3f8",
         "mov al, 65",
         "out dx, al",
@@ -92,8 +93,6 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "out dx, al",
         "mov al, 10",
         "out dx, al",
-        "mov al, 66",
-        "out dx, al",
         "call {entry}",
         idtr = sym IDTR,
         gdtr = sym GDTR,
@@ -102,25 +101,14 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
 }
 
 extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
-    unsafe {
-        core::arch::asm!(
-            "mov dx, 0x3f8",
-            "mov al, 67",
-            "out dx, al",
-            "mov al, 10",
-            "out dx, al",
-            options(nostack)
-        );
-    }
     log::puts_raw("smp: ap enter\n");
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
     crate::cpu::ap_init(idx);
     log::puts_raw("smp: ap gs\n");
     crate::mm::load_root(crate::mm::paging::kernel_root());
-    crate::cpu::ap_tables(unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
-    log::puts_raw("smp: ap tables\n");
     crate::cpu::set_idx(idx);
     crate::cpu::set_cur(0);
+    crate::cpu::ap_tables(unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
     log::puts_raw("smp: ap online\n");
     crate::sched::ap_loop();
 }
