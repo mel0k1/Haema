@@ -108,30 +108,28 @@ pub fn start(info: &Handoff) {
 }
 
 fn ipi_selftest() {
-    unsafe {
-        let ids = core::ptr::addr_of_mut!(AP_LAPIC_IDS);
-        let mut k = 0u64;
-        let mut i = 1usize;
-        while i < 8 {
-            if (*ids)[i] != 0 {
-                crate::irq::ipi_flush((*ids)[i]);
-                k += 1;
-            }
-            i += 1;
+    let mut k = 0u64;
+    let mut i = 1usize;
+    while i < 8 {
+        let id = crate::irq::AP_LAPIC_IDS[i].load(Ordering::Relaxed);
+        if id != 0 {
+            crate::irq::ipi_flush(id);
+            k += 1;
         }
-        if k == 0 {
-            return;
-        }
-        let mut spins = 0u64;
-        while crate::irq::ipi_count() < k && spins < 400_000_000 {
-            spins += 1;
-            core::hint::spin_loop();
-        }
-        if crate::irq::ipi_count() >= k {
-            log::puts("ipi: flush ok\n");
-        } else {
-            log::puts("ipi: timeout\n");
-        }
+        i += 1;
+    }
+    if k == 0 {
+        return;
+    }
+    let mut spins = 0u64;
+    while crate::irq::ipi_count() < k && spins < 400_000_000 {
+        spins += 1;
+        core::hint::spin_loop();
+    }
+    if crate::irq::ipi_count() >= k {
+        log::puts("ipi: flush ok\n");
+    } else {
+        log::puts("ipi: timeout\n");
     }
 }
 
