@@ -618,6 +618,15 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
                     } else {
                         let rva = mm::PAGE_IN_BASE + slot * 4096;
                         let sender = mm::current_root();
+                        crate::log::puts_raw("psend: recv=");
+                        crate::log::hex_raw(recv_root);
+                        crate::log::puts_raw(" slot=");
+                        crate::log::dec_raw(slot);
+                        crate::log::puts_raw(" p0=");
+                        crate::log::hex_raw(phys[0]);
+                        crate::log::puts_raw(" mbox=");
+                        crate::log::dec_raw(a1);
+                        crate::log::puts_raw("\n");
                         mm::shared_page_map(sender, recv_root, rva, &phys);
                         let msg = crate::ipc::Message {
                             words: [WIRE_PAGE, phys[0], a3, slot, sched::current_mbox()],
@@ -633,8 +642,14 @@ pub extern "C" fn haema_syscall(frame: *mut u64) -> u64 {
         }
         S_PAGE_MAP => {
             if sched::current_caps() & CAP_IPC == 0 {
+                crate::log::puts_raw("pmap: perm\n");
                 neg(E_PERM)
             } else if a1 >= mm::PAGE_IN_SLOTS || a2 == 0 {
+                crate::log::puts_raw("pmap: inval slot=");
+                crate::log::dec_raw(a1);
+                crate::log::puts_raw(" p0=");
+                crate::log::hex_raw(a2);
+                crate::log::puts_raw("\n");
                 neg(E_INVAL)
             } else {
                 if mm::shared_page_apply(mm::current_root(), a1, a2) {
