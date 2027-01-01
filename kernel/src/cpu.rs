@@ -201,9 +201,7 @@ pub fn set_irq_stack(kstack: u64) {
 }
 
 pub fn enter_task(kstack: u64) {
-    unsafe {
-        core::arch::asm!("mov qword ptr gs:8, {}", in(reg) kstack, options(nomem, nostack));
-    }
+    set_irq_stack(kstack);
 }
 
 
