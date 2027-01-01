@@ -88,6 +88,8 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "out dx, al",
         "mov al, 10",
         "out dx, al",
+        "mov al, 66",
+        "out dx, al",
         "call {entry}",
         stack = sym crate::smp::AP_STACK,
         idt = sym IDT,
