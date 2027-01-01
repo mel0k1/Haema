@@ -362,6 +362,29 @@ pub fn shared_page_apply(recv: u64, slot: u64, phys0: u64) -> bool {
         }
         i += 1;
     }
+    crate::log::puts_raw("smap: deny recv=");
+    crate::log::hex_raw(recv);
+    crate::log::puts_raw(" slot=");
+    crate::log::dec_raw(slot);
+    crate::log::puts_raw(" phys0=");
+    crate::log::hex_raw(phys0);
+    crate::log::puts_raw(" n=");
+    crate::log::dec_raw(maps.0 as u64);
+    let mut j = 0usize;
+    while j < maps.0 {
+        crate::log::puts_raw(" [");
+        crate::log::dec_raw(j as u64);
+        crate::log::puts_raw("] s=");
+        crate::log::hex_raw(maps.1[j].s);
+        crate::log::puts_raw(" r=");
+        crate::log::hex_raw(maps.1[j].r);
+        crate::log::puts_raw(" va=");
+        crate::log::hex_raw(maps.1[j].va);
+        crate::log::puts_raw(" p0=");
+        crate::log::hex_raw(maps.1[j].phys[0]);
+        j += 1;
+    }
+    crate::log::puts_raw("\n");
     false
 }
 
