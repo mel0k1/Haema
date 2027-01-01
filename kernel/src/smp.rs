@@ -1,8 +1,10 @@
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cpu::TssData;
 use crate::handoff::Handoff;
 use crate::log;
+
+static AP_ONLINE: AtomicU64 = AtomicU64::new(0);
 
 #[repr(C, packed)]
 pub struct TablePtr {
@@ -46,8 +48,32 @@ pub fn start(info: &Handoff) {
     }
     let bsp = unsafe { ((resp + 12) as *const u32).read_volatile() };
     let entries = ap_entry_table();
-    let mut armed = 0usize;
+    let mut aps = 0usize;
     let mut i = 0u64;
+    while i < count {
+        let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
+        i += 1;
+        if c == 0 {
+            continue;
+        }
+        let lapic = unsafe { ((c + 4) as *const u32).read_volatile() };
+        if lapic == 0 || lapic == bsp {
+            continue;
+        }
+        aps += 1;
+    }
+    let mut msg: [u8; 32] = [0; 32];
+    let mut mp = 0usize;
+    for ch in b"smp: aps " {
+        msg[mp] = *ch;
+        mp += 1;
+    }
+    mp += crate::sched::put_dec_buf(aps as u64, &mut msg[mp..]);
+    msg[mp] = b'\n';
+    mp += 1;
+    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+    let mut armed = 0usize;
+    i = 0;
     while i < count && armed < entries.len() {
         let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
         i += 1;
@@ -64,16 +90,19 @@ pub fn start(info: &Handoff) {
         unsafe { ((c + 16) as *mut u64).write_volatile(entries[armed]) };
         armed += 1;
     }
-    let mut msg: [u8; 32] = [0; 32];
-    let mut mp = 0usize;
-    for ch in b"smp: aps " {
-        msg[mp] = *ch;
-        mp += 1;
+    if armed > 0 {
+        let mut spins = 0u64;
+        while AP_ONLINE.load(Ordering::Relaxed) != armed as u64 && spins < 300_000_000 {
+            spins += 1;
+            core::hint::spin_loop();
+        }
+        if AP_ONLINE.load(Ordering::Relaxed) == armed as u64 {
+            log::puts_raw("smp: ap online\n");
+            log::puts_raw("smp: ap idle\n");
+        } else {
+            log::puts_raw("smp: ap timeout\n");
+        }
     }
-    mp += crate::sched::put_dec_buf(armed as u64, &mut msg[mp..]);
-    msg[mp] = b'\n';
-    mp += 1;
-    log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
 }
 
 macro_rules! ap_jump {
@@ -120,15 +149,6 @@ pub extern "C" fn haema_ap_common() -> ! {
         "lidt [rax]",
         "mov rax, offset {gdtr}",
         "lgdt [rax]",
-        "mov dx, 0x3f8",
-        "mov al, 65",
-        "out dx, al",
-        "mov al, 80",
-        "out dx, al",
-        "mov al, 42",
-        "out dx, al",
-        "mov al, 10",
-        "out dx, al",
         "call {entry}",
         idtr = sym AP_IDTR,
         gdtr = sym AP_GDTR,
@@ -137,14 +157,12 @@ pub extern "C" fn haema_ap_common() -> ! {
 }
 
 extern "C" fn ap_entry_real(idx: u64) -> ! {
-    log::puts_raw("smp: ap enter\n");
     crate::cpu::ap_init(idx);
-    log::puts_raw("smp: ap gs\n");
     crate::mm::paging::cr3_write_raw(crate::mm::paging::kernel_root());
     crate::cpu::set_idx(idx);
     crate::cpu::set_cur(0);
     ap_tables_setup(idx);
-    log::puts_raw("smp: ap online\n");
+    AP_ONLINE.fetch_add(1, Ordering::Release);
     crate::sched::ap_idle();
 }
 

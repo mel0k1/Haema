@@ -742,7 +742,6 @@ pub fn tick(frame: *mut u64) -> u64 {
 
 
 pub fn ap_idle() -> ! {
-    log::puts_raw("smp: ap idle\n");
     loop {
         unsafe { core::arch::asm!("hlt", options(nomem, nostack)) };
     }
