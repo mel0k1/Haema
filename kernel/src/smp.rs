@@ -114,9 +114,11 @@ extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
     }
     log::puts_raw("smp: ap enter\n");
     let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
-    crate::cpu::ap_init(idx, unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
+    crate::cpu::ap_init(idx);
     log::puts_raw("smp: ap gs\n");
     crate::mm::load_root(crate::mm::paging::kernel_root());
+    crate::cpu::ap_tables(unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
+    log::puts_raw("smp: ap tables\n");
     crate::cpu::set_idx(idx);
     crate::cpu::set_cur(0);
     log::puts_raw("smp: ap online\n");

@@ -113,10 +113,13 @@ pub fn init() {
     log::puts("cpu: syscall/sysret armed\n");
 }
 
-pub fn ap_init(idx: u64, gdt_va: u64) {
+pub fn ap_init(idx: u64) {
     let base = &CPUS[idx as usize] as *const CpuArea as u64;
     wrmsr(MSR_GS_BASE, base);
     wrmsr(MSR_KERNEL_GS, 0);
+}
+
+pub fn ap_tables(gdt_va: u64) {
     unsafe {
         core::arch::asm!(
             "mov dx, 0x3f8",
