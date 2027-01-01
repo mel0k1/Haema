@@ -109,7 +109,29 @@ pub fn apic_ap_init() {
         per = 1_000_000;
     }
     unsafe { lapic.add(0xe0).write_volatile(per as u32) };
-    log::puts("apic: timer armed\n");
+    let lt0 = LOCAL_TICKS.load(Ordering::Relaxed);
+    let tt0 = TICKS.load(Ordering::Relaxed);
+    let mut spins = 0u64;
+    while TICKS.load(Ordering::Relaxed) < tt0 + 20 && spins < 400_000_000 {
+        spins += 1;
+        core::hint::spin_loop();
+    }
+    let lt1 = LOCAL_TICKS.load(Ordering::Relaxed);
+    let mut msg: [u8; 48] = [0; 48];
+    let mut mp = 0usize;
+    for ch in b"apic: per " {
+        msg[mp] = *ch;
+        mp += 1;
+    }
+    mp += log::dec_buf(per, &mut msg[mp..]);
+    for ch in b" local " {
+        msg[mp] = *ch;
+        mp += 1;
+    }
+    mp += log::dec_buf(lt1 - lt0, &mut msg[mp..]);
+    msg[mp] = b'\n';
+    mp += 1;
+    log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
 }
 
 pub fn ipi_flush(apic_id: u32) {
@@ -152,6 +174,7 @@ pub const NETV: u64 = 34;
 const TIMER: u64 = 32;
 const KEYBOARD: u64 = 33;
 const TIMER_LOCAL: u64 = 48;
+static LOCAL_TICKS: AtomicU64 = AtomicU64::new(0);
 const IPI_FLUSH: u64 = 49;
 const YIELD: u64 = 64;
 static IPI_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -168,6 +191,7 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
         }
         TIMER_LOCAL => {
             lapic_eoi();
+            LOCAL_TICKS.fetch_add(1, Ordering::Relaxed);
             sched::tick(frame)
         }
         IPI_FLUSH => {

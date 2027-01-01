@@ -136,6 +136,22 @@ pub fn hex64(v: u64) {
     }
 }
 
+pub fn dec_buf(mut v: u64, buf: &mut [u8]) -> usize {
+    let mut i = buf.len();
+    if v == 0 {
+        i -= 1;
+        buf[i] = b'0';
+        return buf.len() - i;
+    }
+    while v > 0 {
+        i -= 1;
+        buf[i] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    buf.copy_within(i.., 0);
+    buf.len() - i
+}
+
 pub fn dec64(mut v: u64) {
     if v == 0 {
         putc(b'0');
