@@ -67,16 +67,11 @@ pub fn start(info: &Handoff) {
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
 }
 
-pub static AP_STACK: [u64; 4096] = [0; 4096];
-
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
     core::arch::naked_asm!(
         "cli",
-        "mov rsp, offset {stack}",
-        "add rsp, 32768",
-        "and rsp, -16",
         "mov rax, {idt}",
         "lidt [rax]",
         "mov dx, 0x3f8",
@@ -91,7 +86,6 @@ pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
         "mov al, 66",
         "out dx, al",
         "call {entry}",
-        stack = sym crate::smp::AP_STACK,
         idt = sym IDT,
         entry = sym crate::smp::ap_entry_real
     );
