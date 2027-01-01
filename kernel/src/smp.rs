@@ -1,20 +1,37 @@
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::Ordering;
 
+use crate::cpu::TssData;
 use crate::handoff::Handoff;
 use crate::log;
 
-static mut IDTR: [u64; 2] = [0, 0];
-static mut GDTR: [u64; 2] = [0, 0];
-static GDT: AtomicU64 = AtomicU64::new(0);
+#[repr(C, packed)]
+pub struct TablePtr {
+    pub limit: u16,
+    pub base: u64,
+}
+
+static mut AP_IDTR: TablePtr = TablePtr {
+    limit: 4095,
+    base: 0,
+};
+static mut AP_GDTR: TablePtr = TablePtr {
+    limit: 55,
+    base: 0,
+};
+static mut AP_GDTS: [[u64; 7]; 8] = [[0; 7]; 8];
+static mut AP_GDTRS: [TablePtr; 8] = [const { TablePtr { limit: 55, base: 0 } }; 8];
+static mut AP_TSS: [TssData; 8] = [const { TssData::new() }; 8];
 
 pub fn start(info: &Handoff) {
     unsafe {
-        let idtr = core::ptr::addr_of_mut!(IDTR);
-        (*idtr)[0] = 1039;
-        (*idtr)[1] = info.idt_ptr();
-        let gdtr = core::ptr::addr_of_mut!(GDTR);
-        (*gdtr)[0] = 55;
-        (*gdtr)[1] = info.gdt_ptr();
+        core::ptr::addr_of_mut!(AP_IDTR).write(TablePtr {
+            limit: 4095,
+            base: info.idt_ptr(),
+        });
+        core::ptr::addr_of_mut!(AP_GDTR).write(TablePtr {
+            limit: 55,
+            base: info.gdt_ptr(),
+        });
     }
     let resp = info.smp_cpus_ptr();
     if resp == 0 {
@@ -27,19 +44,25 @@ pub fn start(info: &Handoff) {
         log::puts_raw("smp: none\n");
         return;
     }
-    let mut aps = 0u64;
+    let bsp = unsafe { ((resp + 12) as *const u32).read_volatile() };
+    let entries = ap_entry_table();
+    let mut armed = 0usize;
     let mut i = 0u64;
-    while i < count {
+    while i < count && armed < entries.len() {
         let c = unsafe { ((cpus + i * 8) as *const u64).read_volatile() };
+        i += 1;
         if c == 0 {
-            i += 1;
             continue;
         }
         let lapic = unsafe { ((c + 4) as *const u32).read_volatile() };
-        if lapic != 0 {
-            aps += 1;
+        if lapic == 0 || lapic == bsp {
+            continue;
         }
-        i += 1;
+        let idx = armed as u64 + 1;
+        unsafe { ((c + 24) as *mut u64).write_volatile(idx) };
+        core::sync::atomic::fence(Ordering::Release);
+        unsafe { ((c + 16) as *mut u64).write_volatile(entries[armed]) };
+        armed += 1;
     }
     let mut msg: [u8; 32] = [0; 32];
     let mut mp = 0usize;
@@ -47,47 +70,106 @@ pub fn start(info: &Handoff) {
         msg[mp] = *ch;
         mp += 1;
     }
-    mp += crate::sched::put_dec_buf(aps, &mut msg[mp..]);
+    mp += crate::sched::put_dec_buf(armed as u64, &mut msg[mp..]);
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
 }
 
+macro_rules! ap_jump {
+    ($n:literal, $name:ident) => {
+        #[unsafe(naked)]
+        pub extern "C" fn $name() -> ! {
+            core::arch::naked_asm!(
+                "mov edi, {n}",
+                "jmp {c}",
+                n = const $n,
+                c = sym crate::smp::haema_ap_common
+            );
+        }
+    };
+}
+
+ap_jump!(0, haema_ap_entry_0);
+ap_jump!(1, haema_ap_entry_1);
+ap_jump!(2, haema_ap_entry_2);
+ap_jump!(3, haema_ap_entry_3);
+ap_jump!(4, haema_ap_entry_4);
+ap_jump!(5, haema_ap_entry_5);
+ap_jump!(6, haema_ap_entry_6);
+ap_jump!(7, haema_ap_entry_7);
+
+fn ap_entry_table() -> [u64; 8] {
+    [
+        haema_ap_entry_0 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_1 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_2 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_3 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_4 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_5 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_6 as extern "C" fn() -> ! as usize as u64,
+        haema_ap_entry_7 as extern "C" fn() -> ! as usize as u64,
+    ]
+}
+
 #[unsafe(naked)]
-#[unsafe(no_mangle)]
-pub extern "C" fn haema_ap_entry(cpu_ptr: u64) -> ! {
+pub extern "C" fn haema_ap_common() -> ! {
     core::arch::naked_asm!(
         "cli",
         "mov rax, offset {idtr}",
         "lidt [rax]",
         "mov rax, offset {gdtr}",
         "lgdt [rax]",
-        "cli",
         "mov dx, 0x3f8",
         "mov al, 65",
         "out dx, al",
         "mov al, 80",
         "out dx, al",
-        "mov al, 49",
+        "mov al, 42",
         "out dx, al",
         "mov al, 10",
         "out dx, al",
         "call {entry}",
-        idtr = sym IDTR,
-        gdtr = sym GDTR,
+        idtr = sym AP_IDTR,
+        gdtr = sym AP_GDTR,
         entry = sym crate::smp::ap_entry_real
     );
 }
 
-extern "C" fn ap_entry_real(cpu_ptr: u64) -> ! {
+extern "C" fn ap_entry_real(idx: u64) -> ! {
     log::puts_raw("smp: ap enter\n");
-    let idx = 1 + unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() };
     crate::cpu::ap_init(idx);
     log::puts_raw("smp: ap gs\n");
-    crate::mm::load_root(crate::mm::paging::kernel_root());
+    crate::mm::paging::cr3_write_raw(crate::mm::paging::kernel_root());
     crate::cpu::set_idx(idx);
     crate::cpu::set_cur(0);
-    crate::cpu::ap_tables(unsafe { ((cpu_ptr + 24) as *const u64).read_volatile() });
+    ap_tables_setup(idx);
     log::puts_raw("smp: ap online\n");
-    crate::sched::ap_loop();
+    crate::sched::ap_idle();
+}
+
+fn ap_tables_setup(idx: u64) {
+    unsafe {
+        let i = idx as usize;
+        let gd = core::ptr::addr_of_mut!(AP_GDTS[i]) as *mut u64;
+        gd.add(1).write_volatile(0x00209a0000000000);
+        gd.add(2).write_volatile(0x0000920000000000);
+        gd.add(5).write_volatile(0x0020f30000000000);
+        gd.add(6).write_volatile(0x0020fb0000000000);
+        let tbase = core::ptr::addr_of_mut!(AP_TSS[i]) as usize as u64;
+        gd.add(3).write_volatile(
+            103u64
+                | ((tbase & 0xffff) << 16)
+                | (((tbase >> 16) & 0xff) << 32)
+                | (0x89u64 << 40)
+                | (((tbase >> 24) & 0xff) << 56),
+        );
+        gd.add(4).write_volatile(tbase >> 32);
+        let gp = core::ptr::addr_of_mut!(AP_GDTRS[i]);
+        core::ptr::addr_of_mut!((*gp).limit).write_volatile(55u16);
+        core::ptr::addr_of_mut!((*gp).base).write_volatile(gd as usize as u64);
+        let rsp0 = core::ptr::addr_of_mut!(AP_TSS[i].rsp0) as usize as u64;
+        crate::cpu::CPUS[i].rsp0.store(rsp0, Ordering::Relaxed);
+        crate::cpu::ap_tables(gp as usize as u64);
+    }
 }

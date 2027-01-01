@@ -8,3 +8,4 @@ boot/kjournal
 *.o
 *.a
 *.elf
+r.json

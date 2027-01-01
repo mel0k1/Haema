@@ -1,5 +1,5 @@
 use core::arch::asm;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::AtomicU64;
 
 use crate::log;
 
@@ -37,7 +37,7 @@ pub struct CpuArea {
     pub kstack: AtomicU64,
     pub cur: AtomicU64,
     pub idx: u64,
-    pub rsp0: u64,
+    pub rsp0: AtomicU64,
 }
 
 impl CpuArea {
@@ -47,7 +47,7 @@ impl CpuArea {
             kstack: AtomicU64::new(0),
             cur: AtomicU64::new(0),
             idx: 0,
-            rsp0: 0,
+            rsp0: AtomicU64::new(0),
         }
     }
 }

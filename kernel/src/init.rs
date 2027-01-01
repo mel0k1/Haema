@@ -3,7 +3,6 @@ use crate::elf;
 use crate::handoff::Handoff;
 use crate::log;
 use crate::sched;
-use crate::smp;
 
 pub fn run(info: &Handoff) -> ! {
     cpu::init();

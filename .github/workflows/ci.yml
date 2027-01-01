@@ -128,6 +128,8 @@ jobs:
           grep -q "hello: fork parent ok" serial1.log
           grep -q "hello: litmus ok 500" serial1.log
           grep -q "smp: aps 1" serial1.log
+          grep -q "smp: ap online" serial1.log
+          grep -q "smp: ap idle" serial1.log
           grep -q "crash: boot, faulting on purpose" serial1.log
           grep -q "supervisor: restart mod 7" serial1.log
           grep -q "stack: reuse" serial1.log
