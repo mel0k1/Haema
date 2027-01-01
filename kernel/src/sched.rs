@@ -627,9 +627,7 @@ pub fn kill_current(frame: *mut u64) -> u64 {
             Some(nid) => {
                 if cpu::cur_idx() != 0 {
                     s.push(nid);
-                    let root = s.get(nid).root;
                     drop(s);
-                    mm::load_root(kernel_root_pub());
                     mm::free_user_tree(dead_root);
                     return go_idle(cpu::cur_idx() as usize);
                 }
@@ -651,10 +649,6 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         }
     };
     next
-}
-
-pub fn kernel_root_pub() -> u64 {
-    crate::mm::paging::kernel_root()
 }
 
 static RESPAWN_Q: spin::Mutex<[(u64, u64); 16]> = spin::Mutex::new([(0, 0); 16]);
