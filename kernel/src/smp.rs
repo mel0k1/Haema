@@ -72,6 +72,7 @@ pub fn start(info: &Handoff) {
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+    unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
     let mut armed = 0usize;
     i = 0;
     while i < count && armed < entries.len() {
@@ -107,6 +108,7 @@ pub fn start(info: &Handoff) {
             log::puts("smp: ap timeout\n");
         }
     }
+    unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
 }
 
 static mut AP_LAPIC_IDS: [u32; 8] = [0; 8];
