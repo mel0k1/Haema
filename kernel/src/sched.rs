@@ -623,15 +623,20 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         s.tasks[i] = None;
         crate::ipc::destroy(t_mbox);
         crate::mm::free_stack(dead_kstack);
-        log::puts("kc: freed\n");
         match s.pop() {
             Some(nid) => {
+                if cpu::cur_idx() != 0 {
+                    s.push(nid);
+                    let root = s.get(nid).root;
+                    drop(s);
+                    mm::load_root(kernel_root_pub());
+                    mm::free_user_tree(dead_root);
+                    return go_idle(cpu::cur_idx() as usize);
+                }
                 QUANTUM_LEFT[cpu::cur_idx() as usize].store(QUANTUM, Ordering::Relaxed);
                 let nid_root = s.get(nid).root;
                 mm::load_root(nid_root);
-                log::puts("kc: root\n");
                 mm::free_user_tree(dead_root);
-                log::puts("kc: tree\n");
                 switch_to(&mut s, nid)
             }
             None => {
@@ -646,6 +651,10 @@ pub fn kill_current(frame: *mut u64) -> u64 {
         }
     };
     next
+}
+
+pub fn kernel_root_pub() -> u64 {
+    crate::mm::paging::kernel_root()
 }
 
 static RESPAWN_Q: spin::Mutex<[(u64, u64); 16]> = spin::Mutex::new([(0, 0); 16]);
