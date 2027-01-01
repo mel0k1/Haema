@@ -177,6 +177,15 @@ pub const TIMER_LOCAL: u64 = 48;
 static FIRST_FWD: AtomicU64 = AtomicU64::new(0);
 static UNKNOWN_SEEN: AtomicU64 = AtomicU64::new(0);
 static LT_DUMPED: AtomicU64 = AtomicU64::new(0);
+static LT_RECV: AtomicU64 = AtomicU64::new(0);
+
+fn lapic_id_now() -> u64 {
+    let lapic = LAPIC.load(Ordering::Relaxed);
+    if lapic.is_null() {
+        return 0;
+    }
+    unsafe { ((lapic.add(8).read_volatile() >> 24) & 0xff) as u64 }
+}
 static LT: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 const IPI_FLUSH: u64 = 49;
 const YIELD: u64 = 64;
@@ -214,7 +223,27 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
         }
         TIMER_LOCAL => {
             lapic_eoi();
-            LT[crate::cpu::cur_idx() as usize].fetch_add(1, Ordering::Relaxed);
+            let ci = crate::cpu::cur_idx() as usize;
+            LT[ci].fetch_add(1, Ordering::Relaxed);
+            let bit = 1u64 << ci;
+            if LT_RECV.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+                let id = lapic_id_now();
+                let mut msg: [u8; 48] = [0; 48];
+                let mut mp = 0usize;
+                for ch in b"apic: recv cpu " {
+                    msg[mp] = *ch;
+                    mp += 1;
+                }
+                mp += log::dec_buf(ci as u64, &mut msg[mp..]);
+                for ch in b" id " {
+                    msg[mp] = *ch;
+                    mp += 1;
+                }
+                mp += log::dec_buf(id, &mut msg[mp..]);
+                msg[mp] = b'\n';
+                mp += 1;
+                log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+            }
             sched::tick(frame)
         }
         IPI_FLUSH => {
