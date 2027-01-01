@@ -122,12 +122,16 @@ pub fn ap_init(idx: u64) {
 pub fn ap_tables(gdt_va: u64) {
     unsafe {
         core::arch::asm!(
+            "push rax",
             "mov dx, 0x3f8",
             "mov al, 49",
             "out dx, al",
+            "pop rax",
             "lgdt [rax]",
+            "push rax",
             "mov al, 50",
             "out dx, al",
+            "pop rax",
             "ltr cx",
             in("rax") gdt_va,
             in("cx") 0x18u64,
