@@ -35,7 +35,7 @@ pub fn start(info: &Handoff) {
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-    let cpus = q16;
+    let cpus = q24;
     let mut aps = 0u64;
     let mut i = 0u64;
     while i < 32 {
