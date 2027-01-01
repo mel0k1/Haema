@@ -807,7 +807,7 @@ pub fn try_respawn() {
 pub fn tick(frame: *mut u64) -> u64 {
     let idx = cpu::cur_idx() as usize;
     let prev = QUANTUM_LEFT[idx].fetch_sub(1, Ordering::Relaxed);
-    if prev > 1 {
+    if prev > 1 || idx != 0 {
         return 0;
     }
     let mut s = match SCHED.try_lock() {
