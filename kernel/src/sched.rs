@@ -571,8 +571,16 @@ fn pick_next(s: &mut Scheduler, frame: *mut u64, mbox: u64) -> u64 {
         s.wait_mbox[i] = mbox;
     } else {
         let t = s.get(cur);
+        let dst = (t.kstack - FRAME_SLOTS as u64 * 8) as *mut u64;
+        let mut i = 0usize;
+        while i < FRAME_SLOTS {
+            unsafe {
+                dst.add(i).write_volatile(frame.add(i).read_volatile());
+            }
+            i += 1;
+        }
         t.state = READY;
-        t.ctx = frame as usize as u64;
+        t.ctx = dst as usize as u64;
     }
     let Some(nid) = s.pop() else {
         QUANTUM_LEFT[idx].store(QUANTUM, Ordering::Relaxed);
@@ -807,7 +815,7 @@ pub fn try_respawn() {
 pub fn tick(frame: *mut u64) -> u64 {
     let idx = cpu::cur_idx() as usize;
     let prev = QUANTUM_LEFT[idx].fetch_sub(1, Ordering::Relaxed);
-    if prev > 1 || idx != 0 {
+    if prev > 1 {
         return 0;
     }
     let mut s = match SCHED.try_lock() {
