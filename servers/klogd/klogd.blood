@@ -62,7 +62,7 @@ pub fn emit_line(e: Entry) needs { std.Log } {
 /// Maps drained ring records into entries, continuing the kernel sequence
 /// from `next_seq`. The source comes from the "src" field when present.
 pub fn collect(buf: log.Ring.Buffer, next_seq: u64) -> Vec<Entry> {
-    let snap: Vec<log.OwnedRecord> = buf.snapshot()
+    let snap: Vec<std.log.Record> = buf.snapshot()
     let out: Vec<Entry> = []
     let seq: u64 = next_seq
     for i in 0..snap.len() {
