@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 use crate::log;
 use crate::mm;
@@ -85,79 +85,25 @@ pub fn apic_init() {
     route(1, KEYBOARD as u32);
 }
 
+pub static AP_LAPIC_IDS: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+
 pub fn apic_ap_init() {
     let lapic = LAPIC.load(Ordering::Relaxed);
     if lapic.is_null() {
         return;
     }
+    unsafe { lapic.add(0x3c).write_volatile(0x100 | 0x3f) };
+    log::puts("apic: ap armed\n");
+}
+
+pub fn ipi_send(apic_id: u32, vec: u32) {
+    let lapic = LAPIC.load(Ordering::Relaxed);
+    if lapic.is_null() {
+        return;
+    }
     unsafe {
-        lapic.add(0x3c).write_volatile(0x100 | 0x3f);
-        lapic.add(0xf8).write_volatile(0x3);
-        lapic.add(0xc8).write_volatile(TIMER_LOCAL as u32 | 0x20000);
-        lapic.add(0xe0).write_volatile(0xFFFFFFF);
-    }
-    let t0 = TICKS.load(Ordering::Relaxed);
-    let c0 = unsafe { 0xFFFFFFFu32.wrapping_sub(lapic.add(0xe0).read_volatile()) } as u64;
-    let mut spins = 0u64;
-    while TICKS.load(Ordering::Relaxed) < t0 + 2 && spins < 400_000_000 {
-        spins += 1;
-        core::hint::spin_loop();
-    }
-    let c1 = unsafe { 0xFFFFFFFu32.wrapping_sub(lapic.add(0xe0).read_volatile()) } as u64;
-    let mut per = (c1 - c0) / 2;
-    if TICKS.load(Ordering::Relaxed) < t0 + 2 || per < 1000 || per > 0xFFFFFFF {
-        per = 1_000_000;
-    }
-    unsafe { lapic.add(0xe0).write_volatile(per as u32) };
-    let lt0 = LOCAL_TICKS.load(Ordering::Relaxed);
-    let tt0 = TICKS.load(Ordering::Relaxed);
-    let mut spins = 0u64;
-    while TICKS.load(Ordering::Relaxed) < tt0 + 20 && spins < 400_000_000 {
-        spins += 1;
-        core::hint::spin_loop();
-    }
-    let lt1 = LOCAL_TICKS.load(Ordering::Relaxed);
-    unsafe {
-        let mut msg: [u8; 120] = [0; 120];
-        let mut mp = 0usize;
-        for ch in b"apic: per " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::dec_buf(per, &mut msg[mp..]);
-        for ch in b" local " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::dec_buf(lt1 - lt0, &mut msg[mp..]);
-        for ch in b" td " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::dec_buf(TICKS.load(Ordering::Relaxed) - tt0, &mut msg[mp..]);
-        for ch in b" el " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::dec_buf(c1 - c0, &mut msg[mp..]);
-        for ch in b" lv " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::hex_buf(lapic.add(0xc8).read_volatile() as u64, &mut msg[mp..]);
-        for ch in b" dv " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::hex_buf(lapic.add(0xf8).read_volatile() as u64, &mut msg[mp..]);
-        for ch in b" ic " {
-            msg[mp] = *ch;
-            mp += 1;
-        }
-        mp += log::hex_buf(lapic.add(0xe0).read_volatile() as u64, &mut msg[mp..]);
-        msg[mp] = b'\n';
-        mp += 1;
-        log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
+        lapic.add(0xc4).write_volatile(apic_id << 24);
+        lapic.add(0xc0).write_volatile(vec | 0x4000);
     }
 }
 
@@ -174,6 +120,17 @@ pub fn ipi_flush(apic_id: u32) {
 
 pub fn ipi_count() -> u64 {
     IPI_COUNT.load(Ordering::Acquire)
+}
+
+fn forward_tick() {
+    let mut i = 1usize;
+    while i < 8 {
+        let id = AP_LAPIC_IDS[i].load(Ordering::Relaxed);
+        if id != 0 {
+            ipi_send(id, TIMER_LOCAL as u32);
+        }
+        i += 1;
+    }
 }
 
 fn lapic_eoi() {
@@ -214,6 +171,7 @@ pub extern "C" fn haema_irq(frame: *mut u64) -> u64 {
             TICKS.fetch_add(1, Ordering::Relaxed);
             crate::net::poll();
             lapic_eoi();
+            forward_tick();
             sched::tick(frame)
         }
         TIMER_LOCAL => {

@@ -72,7 +72,6 @@ pub fn start(info: &Handoff) {
     msg[mp] = b'\n';
     mp += 1;
     log::puts_raw(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
-    unsafe { core::arch::asm!("sti", options(nomem, nostack)) };
     let mut armed = 0usize;
     i = 0;
     while i < count && armed < entries.len() {
@@ -89,9 +88,7 @@ pub fn start(info: &Handoff) {
         unsafe { ((c + 24) as *mut u64).write_volatile(idx) };
         core::sync::atomic::fence(Ordering::Release);
         unsafe { ((c + 16) as *mut u64).write_volatile(entries[armed]) };
-        unsafe {
-            core::ptr::addr_of_mut!(AP_LAPIC_IDS[idx as usize]).write(lapic);
-        }
+        crate::irq::AP_LAPIC_IDS[idx as usize].store(lapic, Ordering::Relaxed);
         armed += 1;
     }
     if armed > 0 {
@@ -108,10 +105,7 @@ pub fn start(info: &Handoff) {
             log::puts("smp: ap timeout\n");
         }
     }
-    unsafe { core::arch::asm!("cli", options(nomem, nostack)) };
 }
-
-static mut AP_LAPIC_IDS: [u32; 8] = [0; 8];
 
 fn ipi_selftest() {
     unsafe {
