@@ -124,22 +124,12 @@ pub fn ap_tables(gdt_va: u64) {
         core::arch::asm!(
             "lgdt [rax]",
             "ltr cx",
-            in("rax") gdt_va,
-            in("cx") 0x18u64,
-            options(nostack)
-        );
-    }
-    unsafe {
-        core::arch::asm!(
-            "mov dx, 0x3f8",
-            "mov al, 51",
-            "out dx, al",
             "mov ax, 0x10",
             "mov ds, ax",
             "mov es, ax",
             "mov ss, ax",
-            "mov al, 52",
-            "out dx, al",
+            in("rax") gdt_va,
+            in("cx") 0x18u64,
             options(nostack)
         );
     }
