@@ -117,21 +117,48 @@ pub fn apic_ap_init() {
         core::hint::spin_loop();
     }
     let lt1 = LOCAL_TICKS.load(Ordering::Relaxed);
-    let mut msg: [u8; 48] = [0; 48];
-    let mut mp = 0usize;
-    for ch in b"apic: per " {
-        msg[mp] = *ch;
+    unsafe {
+        let mut msg: [u8; 120] = [0; 120];
+        let mut mp = 0usize;
+        for ch in b"apic: per " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::dec_buf(per, &mut msg[mp..]);
+        for ch in b" local " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::dec_buf(lt1 - lt0, &mut msg[mp..]);
+        for ch in b" td " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::dec_buf(TICKS.load(Ordering::Relaxed) - tt0, &mut msg[mp..]);
+        for ch in b" el " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::dec_buf(c1 - c0, &mut msg[mp..]);
+        for ch in b" lv " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::hex_buf(lapic.add(0xc8).read_volatile() as u64, &mut msg[mp..]);
+        for ch in b" dv " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::hex_buf(lapic.add(0xf8).read_volatile() as u64, &mut msg[mp..]);
+        for ch in b" ic " {
+            msg[mp] = *ch;
+            mp += 1;
+        }
+        mp += log::hex_buf(lapic.add(0xe0).read_volatile() as u64, &mut msg[mp..]);
+        msg[mp] = b'\n';
         mp += 1;
+        log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
     }
-    mp += log::dec_buf(per, &mut msg[mp..]);
-    for ch in b" local " {
-        msg[mp] = *ch;
-        mp += 1;
-    }
-    mp += log::dec_buf(lt1 - lt0, &mut msg[mp..]);
-    msg[mp] = b'\n';
-    mp += 1;
-    log::puts(unsafe { core::str::from_utf8_unchecked(&msg[..mp]) });
 }
 
 pub fn ipi_flush(apic_id: u32) {
