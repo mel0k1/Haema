@@ -120,6 +120,7 @@ pub extern "C" fn haema_main(h: *const Handoff) -> ! {
     log::putc(b'\n');
     mm::init(&info);
     mm::selftest();
+    cpu::init();
     irq::test_timer();
     init::run(&info);
 }
