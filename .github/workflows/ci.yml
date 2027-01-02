@@ -149,6 +149,9 @@ jobs:
           grep -q "ping ok" serial1.log || true
                     grep -q "tcp:1234" serial1.log || true
           grep -q "10.0.2.2:" serial1.log
+          pkill -f qemu-system || true
+          sleep 3
+          sync || true
           dd if=build/disk.img bs=512 skip=16416 count=2 2>/dev/null | od -A d -t x1 | head -16
           dd if=build/disk.img bs=512 skip=16478 count=8 2>/dev/null | od -A d -t x1 | head -40
           dd if=build/disk.img bs=512 skip=16494 count=1 2>/dev/null | od -A d -t x1 | head -3
@@ -186,6 +189,9 @@ jobs:
           cat serial2.log
           grep -q "kjournal: wasm last: app|app=hello" serial2.log || true
           grep -q "registry restored" serial2.log
+          pkill -f qemu-system || true
+          sleep 3
+          sync || true
           python3 scripts/mkfat.py --read build/disk.img 16384 /ETC/MOTD > motd2.bin
           grep -q "vfsd serves files from fat32" motd2.bin
           python3 scripts/mkfat.py --read build/disk.img 16384 /KLOGJSON > klog2.jsonl
